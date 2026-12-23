@@ -6,4 +6,8 @@ src = "src"
 
 [output.html]
 site-url = "/boxvm/" # for the 404 page on GitHub Pages
+default-theme = "light"
+preferred-dark-theme = "navy"
+no-section-label = true
+additional-css = ["theme/boxvm.css"]
 additional-js = ["theme/mermaid.min.js", "theme/mermaid-init.js"]
