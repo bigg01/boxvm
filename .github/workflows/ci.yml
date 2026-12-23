@@ -123,3 +123,5 @@ jobs:
         with: { persist-credentials: false }
       - run: make image
       - run: make image-agent
+      - run: make image-cloud
+      - run: tests/cloud.sh

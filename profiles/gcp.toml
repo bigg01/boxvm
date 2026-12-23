@@ -1,0 +1,8 @@
+# Google Cloud: gcloud, kubectl, OpenTofu, and a prompt that knows the project
+image = "ghcr.io/bigg01/boxvm-gcp:latest"
+
+hide = [".env", ".env.local", ".env.production", ".npmrc", ".pypirc", ".netrc"]
+protect = [".git/hooks", ".git/config", ".envrc", ".vscode", ".idea", ".devcontainer", ".claude", ".mcp.json", "boxvm.toml"]
+
+[network]
+allow = ["@gcp", "@github", "registry.opentofu.org"]

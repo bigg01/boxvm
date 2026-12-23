@@ -30,6 +30,7 @@ and later add and remove rules one by one.
 | `@debian`, `@ubuntu`, `@alpine` | System packages |
 | `@github`, `@docker` | Code and images |
 | `@anthropic`, `@openai` | Claude and OpenAI, including login |
+| `@aws`, `@azure`, `@gcp` | [Cloud shells](cloud-shells.md): the APIs, logins, registries and storage of a cloud, **of every customer** |
 | `@vscode`, `@open-vsx`, `@jetbrains` | [Editor](editors.md) downloads and extensions |
 
 A preset is only a list of hosts. `boxvm net NAME presets` prints it.

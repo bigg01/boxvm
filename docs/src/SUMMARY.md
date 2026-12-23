@@ -14,6 +14,7 @@
 - [Share files](files.md)
 - [Images, resources and boxvm.toml](config.md)
 - [Permission profiles](profiles.md)
+  - [Cloud shells: AWS, Azure, Google Cloud](cloud-shells.md)
 - [VS Code, VSCodium and JetBrains](editors.md)
 - [Terminal UI](tui.md)
 - [Web UI and HTTP API](web.md)

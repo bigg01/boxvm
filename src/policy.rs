@@ -39,6 +39,9 @@ pub const PRESETS: &[(&str, &[&str])] = &[
     ("@open-vsx", &["open-vsx.org", "openvsx.eclipsecontent.org"]),
     ("@anthropic", &["api.anthropic.com", "claude.ai", "claude.com", "platform.claude.com", "downloads.claude.ai"]),
     ("@openai", &["api.openai.com", "auth.openai.com", "chatgpt.com"]),
+    ("@aws", &["*.amazonaws.com", "*.api.aws", "*.aws.amazon.com", "*.awsapps.com", "public.ecr.aws"]),
+    ("@azure", &["*.azure.com", "*.azure.net", "*.windows.net", "login.microsoftonline.com", "graph.microsoft.com", "aka.ms", "*.azurecr.io", "*.azmk8s.io", "mcr.microsoft.com", "*.data.mcr.microsoft.com"]),
+    ("@gcp", &["*.googleapis.com", "accounts.google.com", "dl.google.com", "gcr.io", "*.gcr.io", "*.pkg.dev", "*.gke.goog", "*.cloudproxy.app"]),
 ];
 
 #[derive(Debug, Clone, PartialEq)]

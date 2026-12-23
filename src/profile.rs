@@ -13,7 +13,7 @@ macro_rules! builtin {
     ($($n:literal),*) => { &[$(($n, include_str!(concat!("../profiles/", $n, ".toml")))),*] };
 }
 
-const BUILTIN: &[(&str, &str)] = builtin!["agent", "claude", "go", "java", "node", "offline", "python", "review", "rust"];
+const BUILTIN: &[(&str, &str)] = builtin!["agent", "aws", "azure", "claude", "gcp", "go", "java", "node", "offline", "python", "review", "rust"];
 
 fn dir() -> Result<PathBuf> {
     let base = match std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {

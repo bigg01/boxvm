@@ -59,6 +59,16 @@ jobs:
           if [[ $GITHUB_REF_NAME != *-* ]]; then
             podman push "$image:${GITHUB_REF_NAME#v}" "$image:latest"
           fi
+      - name: Build and push the images of the cloud profiles
+        run: |
+          make image-cloud CLOUD_TAG="${GITHUB_REF_NAME#v}"
+          for c in aws azure gcp; do
+            image=ghcr.io/${GITHUB_REPOSITORY,,}-$c
+            podman push "$image:${GITHUB_REF_NAME#v}"
+            if [[ $GITHUB_REF_NAME != *-* ]]; then
+              podman push "$image:${GITHUB_REF_NAME#v}" "$image:latest"
+            fi
+          done
 
   sdk:
     needs: ci
