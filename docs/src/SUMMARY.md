@@ -22,4 +22,5 @@
 # Reference
 
 - [Security model](security.md)
+- [Compared with other tools](comparison.md)
 - [Troubleshooting](troubleshooting.md)

@@ -2,12 +2,13 @@
 
 Use the SDK to give agents a sandbox from your own program. It starts a private
 boxvm server by itself, so `boxvm` only has to be in your `PATH`. The packages
-have no dependencies and are not published yet; install them from this repository.
+have no dependencies. They come with each [release](https://github.com/bigg01/boxvm/releases),
+in the same version as `boxvm`.
 
 ## Python
 
 ```console
-$ pip install -e sdk/python
+$ pip install https://github.com/bigg01/boxvm/releases/download/v0.1.0/boxvm-0.1.0-py3-none-any.whl
 ```
 
 ```python
@@ -27,8 +28,7 @@ One `Boxvm` object can be used from many threads.
 ## TypeScript
 
 ```console
-$ cd sdk/typescript && npm install     # also builds it
-$ cd your-project && npm install /path/to/sdk/typescript
+$ npm install https://github.com/bigg01/boxvm/releases/download/v0.1.0/boxvm-0.1.0.tgz
 ```
 
 ```ts
