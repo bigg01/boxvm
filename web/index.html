@@ -13,6 +13,7 @@
   <header><h1><img src="/logo.svg" alt="" width="24" height="24">boxvm</h1><span id="backend"></span></header>
   <div id="place-row" class="row" hidden><select id="place" aria-label="Where sandboxes run"></select><button id="manage">Machines</button></div>
   <button id="new" class="primary">New sandbox</button>
+  <button id="overview">Overview</button>
   <nav id="list" aria-label="Sandboxes"></nav>
   <footer><a id="version" href="https://github.com/bigg01/boxvm/releases" target="_blank" rel="noopener">boxvm</a><br>Created by <a id="author" href="https://github.com/bigg01" target="_blank" rel="noopener"></a></footer>
 </aside>
@@ -22,6 +23,16 @@
     <img src="/logo.svg" alt="" width="72" height="72">
     <h2>No sandbox selected</h2>
     <p>Create one to get a Linux machine of its own, with no network until you allow it.</p>
+  </section>
+
+  <section id="all" hidden>
+    <h2>Overview</h2>
+    <p id="totals"></p>
+    <div class="scroll"><table>
+      <thead><tr><th>Sandbox</th><th>Status</th><th class="n">CPU</th><th class="n">Memory</th><th class="n">Disk</th><th class="n">Received</th><th class="n">Sent</th><th class="n">Uptime</th></tr></thead>
+      <tbody id="usage-rows"></tbody>
+    </table></div>
+    <p class="none">Measured on the machine that runs the sandboxes. Disk is what a sandbox changed since its image; received and sent count since its last start.</p>
   </section>
 
   <section id="detail" hidden>
@@ -36,6 +47,7 @@
     <div class="panes">
       <div id="terminal" class="pane"><p id="term-note"></p><div id="term"></div></div>
       <div id="network" class="pane">
+        <div id="usage" hidden><h3>Usage in the last 10 minutes</h3></div>
         <h3>Network</h3>
         <label class="row">When no rule matches
           <select id="default"><option value="deny">Deny</option><option value="allow">Allow public hosts</option></select>
@@ -49,6 +61,13 @@
         <h3>Connections</h3>
         <ol id="log"></ol>
         <div id="mounts"></div>
+        <h3>Settings</h3>
+        <form id="size">
+          <label class="row">CPUs<input name="cpus" type="number" min="1" required></label>
+          <label class="row">Memory<input name="memory" required pattern="\s*[0-9]+\s*[mMgG]([iI]?[bB])?\s*" title="Such as 512M or 4G" autocomplete="off" spellcheck="false"></label>
+          <div class="row"><button id="size-save" disabled>Save size</button><button type="button" id="size-restart" hidden>Restart now</button></div>
+          <small id="size-note" role="status"></small>
+        </form>
         <label class="row">Stop when idle for
           <select id="idle"></select>
         </label>

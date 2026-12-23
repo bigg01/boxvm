@@ -163,6 +163,14 @@ t_web() {
   check "create" $n "$(a $u/api/sandboxes -d "{\"name\":\"$n\",\"image\":\"$IMG\",\"allow\":[\"example.com\"]}")"
   check "version" '"version":"' "$(a $u/api/info)"; check "templates" '"name":"claude"' "$(a $u/api/info)"
   check "idle timeout" '"idle_timeout":"2h"' "$(a $u/api/sandboxes/$n/idle -d '{"timeout":"2h"}' >/dev/null; a $u/api/sandboxes)"
+  check "stats: all" "\"name\":\"$n\"" "$(a $u/api/stats)"; check "stats: one" '"memory_limit_bytes":' "$(a $u/api/sandboxes/$n/stats)"
+  a $u/api/sandboxes/$n/exec -d '{"command":["sh","-c","wget -qO/dev/null http://example.com; t=$(($(date +%s)+7)); while [ $(date +%s) -lt $t ]; do :; done"]}' >/dev/null
+  check "stats: traffic and CPU are counted" "yes" "$(a $u/api/sandboxes/$n/stats | python3 -c 'import json,sys; s=json.load(sys.stdin); print("yes" if s["received_bytes"] > 300 and s["sent_bytes"] > 50 and max(h["cpu_percent"] for h in s["history"]) > 5 else s)')"
+  check "resize: applied by a restart" '2 268435456' "$(a $u/api/sandboxes/$n/resize -d '{"cpus":1,"memory":"256M"}' >/dev/null; a $u/api/sandboxes/$n/resize -d '{"cpus":2}' >/dev/null
+    a $u/api/sandboxes/$n/resize -d '{"cpus":2,"restart":true}' >/dev/null; a $u/api/sandboxes/$n/stats | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s["cpus"], s["memory_limit_bytes"])')"
+  check "resize: seen in the guest" 2 "$(a $u/api/sandboxes/$n/exec -d '{"command":["nproc"]}')"
+  check "resize: running keeps its size" '"cpus":2' "$(box resize $n --cpus 1 >/dev/null; a $u/api/sandboxes/$n/stats)"; check "resize: definition" '"cpus": 1' "$(box inspect $n)"
+  check "resize: bad size" "at least 128M" "$(box resize $n -m 1M)"; check "resize: nothing to change" "required" "$(box resize $n)"
   check "option injection is refused" "invalid sandbox name" "$(a $u/api/sandboxes -d '{"name":"--help"}')"
   check "exec" '"stdout":"hi\n"' "$(a $u/api/sandboxes/$n/exec -d '{"command":["echo","hi"]}')"
   a $u/api/sandboxes/$n/net -d '{"action":"allow","rules":["foo.com:1"]}' >/dev/null; check "edit policy" foo.com:1 "$(a $u/api/sandboxes)"

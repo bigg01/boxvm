@@ -158,6 +158,16 @@ fn wait_ready(name: &str, mut child: Option<(std::process::Child, std::path::Pat
     Ok(())
 }
 
+pub fn stats(name: &str) -> Result<proto::Stats> {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    rt.block_on(async {
+        let mut s = UnixStream::connect(runtime_dir(name)?.join("ctl.sock")).await.with_context(|| format!("sandbox {name} is not running"))?;
+        proto::send(&mut s, &Ctl::Stats).await?;
+        let r = tokio::time::timeout(Duration::from_secs(5), proto::recv(&mut s)).await.context("no answer")?;
+        r.with_context(|| format!("no numbers for {name}: it was started by an older boxvm; stop and start it once"))
+    })
+}
+
 pub fn stop(name: &str) -> Result<()> {
     let run = runtime_dir(name)?;
     if !crate::daemon::is_running(&run) {

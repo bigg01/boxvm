@@ -39,6 +39,9 @@ QEMU, podman and the other packages, copies the `boxvm` you are running, and
 - as root, creates a user `boxvm` that runs the sandboxes without root;
 - on Ubuntu, allows unprivileged user namespaces, which bubblewrap needs.
 
+To run these steps as a script or by hand, or without giving boxvm root, see
+[Prepare a remote machine](prepare-machine.md).
+
 ## Create a machine
 
 ```console

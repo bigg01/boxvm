@@ -24,6 +24,8 @@ t_life() {
   box net $n allow example.org:80; check "live rule" ok "$(box exec $n -- sh -c 'wget -T8 -qO- http://example.org >/dev/null && echo ok')"
   check "log" "deny  example.org:80" "$(box net $n log)"
   check "daemon and QEMU are not root" "1000" "$($K exec boxvm-$n -c vm -- sh -c 'for p in /proc/[0-9]*; do tr "\0" " " < $p/cmdline 2>/dev/null | grep -qE "^(boxvm __daemon|qemu-system)" && awk "/^Uid/{print \$2}" $p/status; done | sort -u | xargs')"
+  check "stats" "\"name\":\"$n\"" "$(box stats --json)"
+  check "resize" "2 " "$(box resize $n --cpus 2 -m 640M --restart; box exec $n -- sh -c 'echo $(nproc) $(free -m | awk "/Mem/{print \$2}")')"
   mkdir -p "$T/src"; echo c > "$T/src/f"; box cp "$T/src" $n:/tmp >/dev/null; box cp $n:/tmp/src "$T/back"; check "cp both ways" c "$(cat "$T/back/src/f")"
   box stop $n; check "stopped" stopped "$(box ls | grep $n)"
   check "disk and rules survive a new pod" $'keep\nok' "$(box exec $n -- sh -c 'cat /root/f; wget -T8 -qO- http://example.org >/dev/null && echo ok')"

@@ -292,11 +292,15 @@ impl Cluster {
         Ok(self.inside(name, tty, args).status().context("running kubectl")?.code().unwrap_or(255))
     }
 
+    pub fn output(&self, name: &str, args: &[String]) -> Result<String> {
+        setup::run(self.inside(name, false, args).stdin(Stdio::null()))
+    }
+
     /// Change the stored definition, and the running copy if there is one.
     pub fn edit(&self, name: &str, args: &[String], change: impl FnOnce(&mut Sandbox) -> Result<()>) -> Result<()> {
         let (mut sb, ephemeral) = self.load(name)?;
         change(&mut sb)?;
-        if self.is_running(name)? {
+        if !args.is_empty() && self.is_running(name)? {
             let o = self.inside(name, false, args).stdin(Stdio::null()).output()?;
             ensure!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr).trim());
         }

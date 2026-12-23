@@ -199,6 +199,26 @@ impl Ops {
         self.ok(&["idle", name, time]).await.map(drop)
     }
 
+    /// Applies when it starts the next time, or at once with `restart`.
+    pub async fn resize(&self, name: &str, cpus: Option<u32>, memory: Option<&str>, restart: bool) -> Result<()> {
+        crate::config::valid_name(name)?;
+        let mut a = vec!["resize".to_string(), name.into()];
+        a.extend(cpus.map(|n| format!("--cpus={n}")));
+        a.extend(memory.map(|m| format!("--memory={m}")));
+        a.extend(restart.then(|| "--restart".to_string()));
+        self.ok_owned(&a).await.map(drop)
+    }
+
+    /// All that are running, or the one named.
+    pub async fn stats(&self, name: Option<&str>) -> Result<Value> {
+        let mut a = vec!["stats", "--json"];
+        if let Some(n) = name {
+            crate::config::valid_name(n)?;
+            a.push(n);
+        }
+        serde_json::from_str(&self.ok(&a).await?).context("parsing the numbers")
+    }
+
     pub async fn net_log(&self, name: &str) -> Result<Vec<Value>> {
         crate::config::valid_name(name)?;
         let t = self.ok(&["net", name, "log", "--json", "--last=200"]).await?;

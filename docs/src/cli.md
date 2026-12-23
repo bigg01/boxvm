@@ -26,7 +26,9 @@ you which one you have. The same commands work as `kubectl boxvm` on a
 | `rm [-f] NAME...` | Delete sandboxes and their disks. `-f` also deletes running ones |
 | `cp SOURCE TARGET` | Copy into the directory `TARGET`. One side is `NAME:/path` |
 | `inspect NAME` | Print the full definition as JSON |
+| `resize NAME [--cpus N] [--memory SIZE] [--restart]` | [Change CPUs and memory](manage.md#change-a-sandbox) for the next start |
 | `idle NAME [TIME]` | Show or set the [idle timeout](config.md#stop-when-idle) |
+| `stats [NAME...] [--json]` | [CPU, memory, disk and network](manage.md#what-they-use) that running sandboxes use |
 | `console NAME` | Print the kernel messages of the VM |
 
 **Network rules**

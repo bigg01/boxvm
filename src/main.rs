@@ -108,6 +108,18 @@ enum Cmd {
         /// Such as 30m or 2h, or `never`
         time: Option<String>,
     },
+    /// Change the CPUs and memory of a sandbox. Applies when it starts the next time
+    Resize {
+        name: String,
+        #[arg(long, required_unless_present = "memory")]
+        cpus: Option<u32>,
+        /// Memory limit, e.g. 4G
+        #[arg(short, long)]
+        memory: Option<String>,
+        /// If it is running, stop it and start it again, which ends its programs
+        #[arg(long)]
+        restart: bool,
+    },
     /// Delete sandboxes and their disks
     Rm {
         #[arg(required = true)]
@@ -123,6 +135,14 @@ enum Cmd {
     },
     /// Copy a file or directory: one side is SANDBOX:/path. Needs tar in the sandbox
     Cp { source: String, target: String },
+    /// Show how much CPU, memory, disk and network running sandboxes use
+    Stats {
+        /// [default: all that are running]
+        names: Vec<String>,
+        /// Also has the last ten minutes
+        #[arg(long)]
+        json: bool,
+    },
     /// Manage sandboxes in a full-screen terminal interface
     Tui,
     /// Serve the web UI and HTTP API
@@ -233,6 +253,9 @@ enum HostCmd {
         name: String,
         /// [USER@]ADDRESS[:PORT]; the user needs sudo, or is root
         target: String,
+        /// The machine is prepared already, so USER needs no sudo and runs the sandboxes
+        #[arg(long)]
+        prepared: bool,
     },
     /// Create a machine at a provider and install boxvm on it. This usually costs money
     Create {
@@ -440,6 +463,7 @@ fn real_main() -> Result<i32> {
         Cmd::Start { name } => be.start(&name)?,
         Cmd::Stop { name } => be.stop(&name)?,
         Cmd::Idle { name, time } => idle(&be, &name, time)?,
+        Cmd::Resize { name, cpus, memory, restart } => resize(&be, &name, cpus, memory, restart)?,
         Cmd::Rm { names, force } => {
             for n in names {
                 if !force && be.is_running(&n)? {
@@ -449,6 +473,7 @@ fn real_main() -> Result<i32> {
             }
         }
         Cmd::Ls { json } => ls(&be, json)?,
+        Cmd::Stats { names, json } => stats(&be, names, json)?,
         Cmd::Inspect { name } => println!("{}", serde_json::to_string_pretty(&be.load(&name)?)?),
         Cmd::Net { name, cmd } => return net(&be, &name, cmd),
         Cmd::Cp { source, target } => return cp(&be, &source, &target),
@@ -507,8 +532,8 @@ fn host_cmd(cmd: HostCmd) -> Result<()> {
                 println!("{:<16} {:<12} {:<12} {}", s("name"), s("status"), s("provider"), s("address"));
             }
         }
-        HostCmd::Add { name, target } => {
-            host::add(&name, &target)?;
+        HostCmd::Add { name, target, prepared } => {
+            host::add(&name, &target, prepared)?;
             println!("Ready. Use it with: boxvm --host {name} run");
         }
         HostCmd::Create { name, provider, options, yes } => {
@@ -752,15 +777,11 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
     network.compile()?;
 
     let image_name = o.image.or(file.image).unwrap_or_else(|| config::DEFAULT_IMAGE.into());
-    let host_cpus = std::thread::available_parallelism()?.get() as u32;
-    let cpus = o.cpus.or(file.cpus).unwrap_or(host_cpus.min(4));
-    if cpus == 0 || (cpus > host_cpus && !remote) {
-        bail!("cpus must be between 1 and {host_cpus}");
-    }
-    let memory_mib = config::parse_size_mib(&o.memory.or(file.memory).unwrap_or("2G".into()))?;
-    if memory_mib < 128 {
-        bail!("a sandbox needs at least 128M of memory");
-    }
+    let cpus = match o.cpus.or(file.cpus) {
+        Some(n) => check_cpus(n, remote)?,
+        None => host_cpus()?.min(4),
+    };
+    let memory_mib = check_memory(&o.memory.or(file.memory).unwrap_or("2G".into()))?;
     let disk_mib = config::parse_size_mib(&o.disk.or(file.disk).unwrap_or("20G".into()))?;
     let ports = file.ports.iter().chain(&o.ports).map(|p| config::parse_port(p)).collect::<Result<_>>()?;
 
@@ -782,6 +803,30 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
         idle_secs: o.idle_timeout.or(file.idle_timeout).map(|t| config::parse_idle(&t)).transpose()?,
         network,
     })
+}
+
+fn host_cpus() -> Result<u32> {
+    Ok(std::thread::available_parallelism()?.get() as u32)
+}
+
+/// How many CPUs another machine has is for that machine to say.
+fn check_cpus(n: u32, elsewhere: bool) -> Result<u32> {
+    let most = host_cpus()?;
+    if n == 0 {
+        bail!("a sandbox needs at least 1 CPU");
+    }
+    if n > most && !elsewhere {
+        bail!("cpus must be between 1 and {most}");
+    }
+    Ok(n)
+}
+
+fn check_memory(size: &str) -> Result<u64> {
+    let mib = config::parse_size_mib(size)?;
+    if mib < 128 {
+        bail!("a sandbox needs at least 128M of memory");
+    }
+    Ok(mib)
 }
 
 fn create_local(sb: &mut Sandbox, pull: bool) -> Result<()> {
@@ -864,6 +909,58 @@ fn ls(be: &Backend, json: bool) -> Result<()> {
     Ok(())
 }
 
+fn bytes(n: u64) -> String {
+    let (mut v, mut unit) = (n as f64, "B");
+    for u in ["K", "M", "G", "T"] {
+        if v < 1000.0 {
+            break;
+        }
+        (v, unit) = (v / 1024.0, u);
+    }
+    if unit == "B" || v >= 100.0 { format!("{v:.0}{unit}") } else { format!("{v:.1}{unit}") }
+}
+
+fn stats(be: &Backend, names: Vec<String>, json: bool) -> Result<()> {
+    let all = sandboxes(be)?;
+    if let Some(n) = names.iter().find(|n| !all.iter().any(|(s, _)| s.name == **n)) {
+        bail!("no sandbox named {n:?}");
+    }
+    let asked = !names.is_empty();
+    let of: Vec<Sandbox> = all.into_iter().filter(|(s, st)| if asked { names.contains(&s.name) } else { st == "running" }).map(|(s, _)| s).collect();
+    let one = |s: &Sandbox| -> Result<proto::Stats> {
+        let Some(k) = &be.0 else { return client::stats(&s.name) };
+        let text = k.output(&s.name, &["stats".into(), "--json".into(), s.name.clone()])?;
+        let mut v: Vec<serde_json::Value> = serde_json::from_str(&text)?;
+        Ok(serde_json::from_value(v.pop().context("no answer")?)?)
+    };
+    // At the same time: elsewhere, each one is a connection of its own.
+    let got: Vec<_> = std::thread::scope(|t| of.iter().map(|s| t.spawn(|| one(s))).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap()).collect());
+    let mut rows = vec![];
+    for (s, r) in of.iter().zip(got) {
+        match r {
+            Ok(r) => rows.push((s, r)),
+            Err(e) if asked => return Err(e),
+            Err(e) => eprintln!("boxvm: {e:#}"), // it may just have stopped
+        }
+    }
+    if json {
+        let v = rows.iter().map(|(s, r)| {
+            let mut v = serde_json::to_value(r)?;
+            v["name"] = s.name.clone().into();
+            Ok(v)
+        }).collect::<Result<Vec<_>>>()?;
+        println!("{}", serde_json::to_string(&v)?);
+        return Ok(());
+    }
+    println!("{:<20} {:>6} {:>5} {:>15} {:>7} {:>9} {:>7} UPTIME", "NAME", "CPU", "CPUS", "MEMORY", "DISK", "RECEIVED", "SENT");
+    for (s, r) in rows {
+        let memory = format!("{} of {}", bytes(r.memory_bytes), bytes(r.memory_limit_bytes));
+        let m = r.uptime_seconds / 60;
+        println!("{:<20} {:>5}% {:>5} {memory:>15} {:>7} {:>9} {:>7} {}h{:02}m", s.name, r.cpu_percent, r.cpus, bytes(r.disk_bytes), bytes(r.received_bytes), bytes(r.sent_bytes), m / 60, m % 60);
+    }
+    Ok(())
+}
+
 fn edit_policy(p: &mut policy::Policy, cmd: &NetCmd) -> Result<()> {
     let add = |list: &mut Vec<String>, rules: &[String]| {
         for r in rules {
@@ -899,6 +996,32 @@ fn idle(be: &Backend, name: &str, time: Option<String>) -> Result<()> {
         sb.idle_secs = Some(secs);
         Ok(())
     })
+}
+
+fn resize(be: &Backend, name: &str, cpus: Option<u32>, memory: Option<String>, restart: bool) -> Result<()> {
+    let cpus = cpus.map(|n| check_cpus(n, be.0.is_some())).transpose()?;
+    let memory = memory.map(|m| check_memory(&m)).transpose()?;
+    let mut args = vec![];
+    // A running pod keeps its size; the next one is made from the definition.
+    if !be.0.as_ref().is_some_and(|p| p.is_k8s()) {
+        args = vec!["resize".to_string(), name.into()];
+        args.extend(cpus.map(|n| format!("--cpus={n}")));
+        args.extend(memory.map(|m| format!("--memory={m}M")));
+    }
+    be.edit(name, &args, |sb| {
+        sb.cpus = cpus.unwrap_or(sb.cpus);
+        sb.memory_mib = memory.unwrap_or(sb.memory_mib);
+        Ok(())
+    })?;
+    if be.is_running(name)? {
+        if restart {
+            be.stop(name)?;
+            be.start(name)?;
+        } else {
+            eprintln!("boxvm: {name} is running and gets its new size when it starts again");
+        }
+    }
+    Ok(())
 }
 
 fn net(be: &Backend, name: &str, cmd: Option<NetCmd>) -> Result<i32> {

@@ -3,10 +3,10 @@
 
 use crate::config::{private_dir, runtime_dir, sandbox_dir, Port, Sandbox};
 use crate::policy::{self, Sni};
-use crate::proto::{self, BootConfig, Ctl, FromGuest, GuestMount, Hello, ToGuest};
+use crate::proto::{self, BootConfig, Ctl, FromGuest, GuestMount, Hello, Sample, Stats, ToGuest, SAMPLE_SECS};
 use crate::{setup, vmm};
 use anyhow::{bail, Context, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -70,6 +70,13 @@ struct Daemon {
     commands: AtomicUsize,
     /// Set to the reason just before it stops by itself.
     farewell: watch::Sender<Option<String>>,
+    started: Instant,
+    cpus: u32,
+    memory_mib: u64,
+    vm: u32,
+    received: AtomicU64,
+    sent: AtomicU64,
+    history: Mutex<VecDeque<Sample>>,
 }
 
 /// Counts data in either direction as activity.
@@ -100,13 +107,70 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<'_, S> {
 
 /// CPU time of a process and its descendants. Measured here and not in the
 /// guest, which could claim anything.
-fn cpu_time(pid: u32) -> Duration {
+fn usage(pid: u32) -> (Duration, u64) {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     // The name, in parentheses, may contain spaces.
-    let ticks: u64 = stat.rsplit(')').next().unwrap_or("").split_whitespace().skip(11).take(2).filter_map(|n| n.parse::<u64>().ok()).sum();
+    let fields: Vec<u64> = stat.rsplit(')').next().unwrap_or("").split_whitespace().map(|n| n.parse().unwrap_or(0)).collect();
+    let field = |n: usize| fields.get(n).copied().unwrap_or(0);
+    let conf = |v, or| nix::unistd::sysconf(v).ok().flatten().unwrap_or(or) as u64;
+    let mut cpu = Duration::from_millis((field(11) + field(12)) * 1000 / conf(nix::unistd::SysconfVar::CLK_TCK, 100));
+    let mut memory = field(21) * conf(nix::unistd::SysconfVar::PAGE_SIZE, 4096);
     let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap_or_default();
-    let hz = nix::unistd::sysconf(nix::unistd::SysconfVar::CLK_TCK).ok().flatten().unwrap_or(100) as u64;
-    Duration::from_millis(ticks * 1000 / hz) + children.split_whitespace().filter_map(|c| c.parse().ok()).map(cpu_time).sum::<Duration>()
+    for (c, m) in children.split_whitespace().filter_map(|c| c.parse().ok()).map(usage) {
+        cpu += c;
+        memory += m;
+    }
+    (cpu, memory)
+}
+
+fn cpu_time(pid: u32) -> Duration {
+    usage(pid).0
+}
+
+/// Keeps the last ten minutes, so that a graph is there as soon as someone looks.
+async fn sample(d: Arc<Daemon>, vm: u32, cpus: u32) {
+    let traffic = || d.received.load(Ordering::Relaxed) + d.sent.load(Ordering::Relaxed);
+    let (mut cpu, mut net, mut at) = (cpu_time(vm), traffic(), Instant::now());
+    loop {
+        tokio::time::sleep(Duration::from_secs(SAMPLE_SECS)).await;
+        let ((now, memory_bytes), total, secs) = (usage(vm), traffic(), at.elapsed().as_secs_f64());
+        let cpu_percent = (now.saturating_sub(cpu).as_secs_f64() / secs / f64::from(cpus) * 1000.0).round().min(1000.0) / 10.0;
+        let s = Sample { cpu_percent, memory_bytes, network_bytes_per_second: ((total - net) as f64 / secs) as u64 };
+        (cpu, net, at) = (now, total, Instant::now());
+        let mut h = d.history.lock().unwrap();
+        if h.len() >= 600 / SAMPLE_SECS as usize {
+            h.pop_front();
+        }
+        h.push_back(s);
+    }
+}
+
+/// Counts what goes through a connection to the outside.
+struct Counted<'a, S>(S, &'a Daemon);
+
+impl<S: AsyncRead + Unpin> AsyncRead for Counted<'_, S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut task::Context, buf: &mut ReadBuf) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let r = Pin::new(&mut self.0).poll_read(cx, buf);
+        self.1.received.fetch_add((buf.filled().len() - before) as u64, Ordering::Relaxed);
+        r
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Counted<'_, S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut task::Context, b: &[u8]) -> Poll<std::io::Result<usize>> {
+        let r = Pin::new(&mut self.0).poll_write(cx, b);
+        if let Poll::Ready(Ok(n)) = r {
+            self.1.sent.fetch_add(n as u64, Ordering::Relaxed);
+        }
+        r
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut task::Context) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut task::Context) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
 }
 
 /// An idle guest needs about 1% of a core; more than this is work.
@@ -244,6 +308,7 @@ async fn serve(name: &str) -> Result<()> {
 
     let (control_tx, mut control_rx) = mpsc::channel::<ToGuest>(64);
     let (stop_tx, mut stop_rx) = mpsc::channel(1);
+    let vm_pid = vm.id().context("the VM exited")?;
     let d = Arc::new(Daemon {
         name: name.into(),
         control: control_tx,
@@ -255,8 +320,16 @@ async fn serve(name: &str) -> Result<()> {
         active: Mutex::new(Instant::now()),
         commands: AtomicUsize::new(0),
         farewell: watch::channel(None).0,
+        started: Instant::now(),
+        cpus: sb.cpus,
+        memory_mib: sb.memory_mib,
+        vm: vm_pid,
+        received: AtomicU64::new(0),
+        sent: AtomicU64::new(0),
+        history: Default::default(),
     });
-    tokio::spawn(stop_when_idle(d.clone(), vm.id().context("the VM exited")?));
+    tokio::spawn(stop_when_idle(d.clone(), vm_pid));
+    tokio::spawn(sample(d.clone(), vm_pid, sb.cpus));
     tokio::spawn(async move {
         // The guest clock stops while the host is suspended, so keep correcting it.
         let mut tick = tokio::time::interval(Duration::from_secs(20));
@@ -348,6 +421,23 @@ impl Daemon {
         *self.active.lock().unwrap() = Instant::now();
     }
 
+    fn stats(&self) -> Stats {
+        use std::os::unix::fs::MetadataExt;
+        let history: Vec<Sample> = self.history.lock().unwrap().iter().cloned().collect();
+        Stats {
+            uptime_seconds: self.started.elapsed().as_secs(),
+            cpu_percent: history.last().map_or(0.0, |s| s.cpu_percent),
+            cpus: self.cpus,
+            memory_limit_bytes: self.memory_mib << 20,
+            memory_bytes: usage(self.vm).1,
+            // Blocks, because the file is sparse.
+            disk_bytes: sandbox_dir(&self.name).and_then(|p| Ok(fs::metadata(p.join("disk.qcow2"))?)).map_or(0, |m| m.blocks() * 512),
+            received_bytes: self.received.load(Ordering::Relaxed),
+            sent_bytes: self.sent.load(Ordering::Relaxed),
+            history,
+        }
+    }
+
     /// Ask the guest to open a stream back to us.
     async fn open(&self, make: impl FnOnce(u64) -> ToGuest) -> Result<VsockStream> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -377,7 +467,7 @@ fn humantime() -> String {
 
 async fn publish(d: Arc<Daemon>, l: TcpListener, p: Port) {
     loop {
-        let Ok((mut c, _)) = l.accept().await else {
+        let Ok((c, _)) = l.accept().await else {
             tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
         };
@@ -385,7 +475,7 @@ async fn publish(d: Arc<Daemon>, l: TcpListener, p: Port) {
         tokio::spawn(async move {
             d.touch();
             if let Ok(g) = d.open(|id| ToGuest::Dial { id, port: p.guest }).await {
-                let _ = copy_bidirectional(&mut c, &mut Watched(g, &d)).await;
+                let _ = copy_bidirectional(&mut Counted(c, &d), &mut Watched(g, &d)).await;
             }
         });
     }
@@ -410,6 +500,10 @@ async fn from_cli(d: Arc<Daemon>, mut s: UnixStream) -> Result<()> {
         }
         Ok(Ctl::Stop) => {
             let _ = d.stop.try_send(());
+        }
+        Ok(Ctl::Stats) => {
+            let stats = d.stats();
+            proto::send(&mut s, &stats).await?;
         }
         Err(_) => {} // readiness probe
     }
@@ -523,7 +617,7 @@ fn local_ips() -> Vec<IpAddr> {
 /// Copy both ways, checking the TLS server name before anything is forwarded.
 async fn relay(d: &Daemon, host: &str, port: u16, guest: VsockStream, remote: TcpStream) -> Result<()> {
     let (mut gr, mut gw) = tokio::io::split(guest);
-    let (mut rr, mut rw) = remote.into_split();
+    let (mut rr, mut rw) = tokio::io::split(Counted(remote, d));
     let up = async {
         let mut head = vec![];
         loop {

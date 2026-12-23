@@ -13,7 +13,7 @@ make build                          # static musl release binary; tests/*.sh use
 make check                          # lint, unit, e2e, cloud plugins and docs in parallel
 make lint                           # clippy, warnings are errors
 cargo test policy::                 # one module's unit tests, or give a test name
-cargo build --release && tests/e2e.sh net mcp    # only some scenarios: basic files net life mcp web code profile claude idle
+cargo build --release && tests/e2e.sh net mcp    # only some scenarios: basic files net life mcp web code profile claude idle mcps
 make test-sdk PYTHON=/path/to/venv/bin/python    # both SDKs against real VMs
 make test-examples                  # or: tests/examples.sh go java
 make test-remote                    # remote machines, in a nested VM; tests/remote.sh providers needs no VM
@@ -33,6 +33,8 @@ One static binary plays every role: CLI, per-sandbox host daemon (`__daemon`), g
 **Process model.** `boxvm start` spawns a daemon (`daemon.rs`) that owns QEMU and virtiofsd, both jailed in bubblewrap without network (`vmm.rs`). The CLI (`client.rs`) talks to it over a unix socket. The guest opens every vsock connection to the host and never listens.
 
 **Network.** The guest has no network card. `agent/net.rs` answers DNS with made-up 198.18.x.x addresses, redirects outgoing TCP with nftables, and asks the daemon to connect by name. The daemon checks `policy.rs`, resolves, dials and verifies the TLS server name. Rules are read again for each connection, so changes apply at once.
+
+**MCP plugins.** `gateway.rs` answers `mcp.internal` for the guest: it checks the tool against the user's plugin file, adds the login and calls the real server. Not to be confused with `mcp.rs`, which offers sandboxes to an agent on the host. Your own network presets (`preset.rs`) are replaced by their hosts in the CLI, so daemons elsewhere never need the file.
 
 **Disks and shares.** `setup.rs` turns a podman image into an ext4 base, and each sandbox gets a qcow2 overlay. `:ro`, `--hide` and `--protect` are bind mounts in virtiofsd's jail, not guest mount options.
 
@@ -54,11 +56,12 @@ One static binary plays every role: CLI, per-sandbox host daemon (`__daemon`), g
 - The MCP client is untrusted too: a model may only use directories, hosts and sandboxes the user approved with `boxvm mcp` flags, and must not be able to widen them. Remote machines and providers are never exposed to it. SDK tools for models likewise cannot create sandboxes or change rules.
 - Private and local addresses need an explicit rule, even with `--net allow`.
 - Files that come with a project (`devcontainer.json`) must not run anything on the host or read its environment.
+- Logins of MCP plugins never enter the guest, a log or an error message, and a project cannot turn plugins on. `~/.config/boxvm` is never visible in a sandbox.
 - Every API call needs the token, also on localhost.
 
 ## Keep in step
 
-- Files in `web/`, `profiles/`, `providers/` and `assets/logo.svg` are embedded with `include_str!`. A new file in `web/` needs a route in `serve.rs`, and a new top-level directory needs a `COPY` in `deploy/Containerfile`. The logo is copied to `docs/theme/favicon.svg` and `docs/src/images/logo.svg`.
+- Files in `web/`, `profiles/`, `providers/` and `assets/logo.svg` are embedded with `include_str!`. A new file in `web/` needs a route in `serve.rs`, and a new top-level directory needs a `COPY` in `deploy/Containerfile`. `assets/prepare-host.sh` is embedded too, and `docs/src/prepare-machine.md` shows it. The logo is copied to `docs/theme/favicon.svg` and `docs/src/images/logo.svg`.
 - `deploy/k8s.yaml` and the chart in `deploy/helm/boxvm` must render the same objects; `make helm` checks it. `appVersion` follows `Cargo.toml`.
 - The two SDKs have the same API and the same tools; change both, and `docs/src/sdk.md`.
 - `docs/src/examples.md` includes code by `ANCHOR` comments in the examples.

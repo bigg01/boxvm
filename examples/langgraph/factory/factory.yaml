@@ -1,0 +1,87 @@
+# yaml-language-server: $schema=../open-factory-spec/factory.schema.json
+schemaVersion: "0.2.0"
+name: Python factory
+description: Turns a task into a tested and reviewed change to a Python project.
+
+repositories:
+  - owner: example # factory.py uses the local checkout you pass with --repo
+    name: project
+
+workerDefaults:
+  model: anthropic:claude-opus-5-6
+  runner: python
+
+networkPolicy: {} # no worker reaches the network; models are called from outside the sandbox
+
+blueprint:
+  worker: foreman
+  start:
+    to: plan
+  stages:
+    plan:
+      worker: architect
+      outputs: A short plan with the files to change, exact signatures and behavior, and whether existing callers must change.
+      prompt:
+        file: stages/plan.md
+      x-boxvm: { accept: [] } # changes of files are dropped
+      gates:
+        plan_signoff:
+          when: The plan changes or removes something that existing callers use.
+          prompt: The plan breaks existing callers. Go ahead?
+          outputs: "'approved', or 'revise' and what to change"
+      to:
+        - stage: plan
+          when: The person answered 'revise'.
+        - stage: tests
+          when: The plan is ready.
+
+    tests:
+      worker: tester
+      inputs: The plan.
+      outputs: The list of tests, and what each one proves.
+      prompt:
+        file: stages/tests.md
+      x-boxvm: { accept: [tests] }
+      to: implement
+
+    implement:
+      worker: coder
+      inputs: The plan, the tests, and what the checks or the reviewer found.
+      outputs: What changed and why.
+      prompt:
+        file: stages/implement.md
+      x-boxvm:
+        accept: [".", ":!tests", ":(exclude,glob)**/conftest.py", ":!pytest.ini"] # not the tests, nor what could switch them off
+        check: python -m pytest -q --tb=short
+      to:
+        - stage: implement
+          when: The checks failed.
+          x-boxvm: { check: failed } # decided by the exit code, not by a model
+        - stage: review
+          when: The checks passed.
+          x-boxvm: { check: passed }
+
+    review:
+      worker: reviewer
+      inputs: The plan and the change.
+      outputs: "'approved', or a list of defects."
+      prompt:
+        file: stages/review.md
+      x-boxvm: { accept: [] }
+      gates:
+        delivery:
+          when: The reviewer approved the change.
+          prompt: The change is tested and reviewed. Deliver it?
+          outputs: "'deliver', or 'revise' and what to change"
+      to:
+        - stage: implement
+          when: The reviewer found defects, or the person answered 'revise'.
+        - stage: handoff
+          when: The person answered 'deliver'.
+
+    handoff:
+      worker: foreman
+      outputs: A commit message.
+      prompt: Write the commit message for this change. The first line has at most 72 characters.
+      x-boxvm: { accept: [] }
+      to: end
