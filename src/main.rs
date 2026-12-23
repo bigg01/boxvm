@@ -102,6 +102,12 @@ enum Cmd {
     Start { name: String },
     /// Shut a sandbox down, keeping its disk
     Stop { name: String },
+    /// Show or change after how long without activity a sandbox stops. Applies at once
+    Idle {
+        name: String,
+        /// Such as 30m or 2h, or `never`
+        time: Option<String>,
+    },
     /// Delete sandboxes and their disks
     Rm {
         #[arg(required = true)]
@@ -328,6 +334,9 @@ struct Create {
     user: Option<String>,
     #[arg(short, long)]
     workdir: Option<String>,
+    /// Stop after this long without activity, e.g. 30m or 2h, or `never` [default: 15m]
+    #[arg(long, value_name = "TIME")]
+    idle_timeout: Option<String>,
 }
 
 fn main() {
@@ -430,6 +439,7 @@ fn real_main() -> Result<i32> {
         Cmd::Ssh { host } => return code::proxy(&be, &host),
         Cmd::Start { name } => be.start(&name)?,
         Cmd::Stop { name } => be.stop(&name)?,
+        Cmd::Idle { name, time } => idle(&be, &name, time)?,
         Cmd::Rm { names, force } => {
             for n in names {
                 if !force && be.is_running(&n)? {
@@ -546,6 +556,7 @@ impl Backend {
     fn create(&self, name: &str, o: Create, ephemeral: bool) -> Result<()> {
         let pull = o.pull;
         let mut sb = define(name, o, None, self.0.is_some())?;
+        sb.settle_idle(ephemeral)?;
         match &self.0 {
             Some(k) => k.create(&sb, ephemeral, pull),
             None => create_local(&mut sb, pull),
@@ -556,6 +567,17 @@ impl Backend {
             Some(k) => k.definition(name),
             None => Sandbox::load(name),
         }
+    }
+    /// Change the definition; `args` are the same change as a command, for elsewhere.
+    fn edit(&self, name: &str, args: &[String], change: impl FnOnce(&mut Sandbox) -> Result<()>) -> Result<()> {
+        if let Some(k) = &self.0 {
+            return k.edit(name, args, change);
+        }
+        Sandbox::load(name)?;
+        let _lock = setup::lock(&config::sandbox_dir(name)?.join("edit.lock"))?;
+        let mut sb = Sandbox::load(name)?;
+        change(&mut sb)?;
+        sb.save()
     }
     fn is_running(&self, name: &str) -> Result<bool> {
         match &self.0 {
@@ -757,6 +779,7 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
         env,
         mounts,
         ports,
+        idle_secs: o.idle_timeout.or(file.idle_timeout).map(|t| config::parse_idle(&t)).transpose()?,
         network,
     })
 }
@@ -824,7 +847,7 @@ fn ls(be: &Backend, json: bool) -> Result<()> {
         // No environment variables here: they may hold secrets.
         let v: Vec<_> = all.iter().map(|(s, st)| serde_json::json!({
             "name": s.name, "status": st, "image": s.image, "cpus": s.cpus, "memory_mib": s.memory_mib, "disk_mib": s.disk_mib,
-            "mounts": s.mounts, "ports": s.ports, "network": s.network,
+            "mounts": s.mounts, "ports": s.ports, "network": s.network, "idle_timeout": config::show_idle(s.idle()),
         })).collect();
         println!("{}", serde_json::to_string(&v)?);
         return Ok(());
@@ -866,6 +889,18 @@ fn edit_policy(p: &mut policy::Policy, cmd: &NetCmd) -> Result<()> {
     Ok(())
 }
 
+fn idle(be: &Backend, name: &str, time: Option<String>) -> Result<()> {
+    let Some(t) = time else {
+        println!("{}", config::show_idle(be.load(name)?.idle()));
+        return Ok(());
+    };
+    let secs = config::parse_idle(&t)?;
+    be.edit(name, &["idle".into(), name.into(), config::show_idle(secs)], |sb| {
+        sb.idle_secs = Some(secs);
+        Ok(())
+    })
+}
+
 fn net(be: &Backend, name: &str, cmd: Option<NetCmd>) -> Result<i32> {
     match cmd {
         Some(NetCmd::Presets) => {
@@ -884,26 +919,17 @@ fn net(be: &Backend, name: &str, cmd: Option<NetCmd>) -> Result<i32> {
             }
             net_log(name, follow, denied, json, last)?;
         }
-        Some(cmd) => match &be.0 {
-            Some(k) => {
-                let (verb, rules) = match &cmd {
-                    NetCmd::Allow { rules } => ("allow", rules.clone()),
-                    NetCmd::Deny { rules } => ("deny", rules.clone()),
-                    NetCmd::Remove { rules } => ("remove", rules.clone()),
-                    NetCmd::Default { action } => ("default", vec![if *action == Action::Allow { "allow" } else { "deny" }.into()]),
-                    _ => unreachable!(),
-                };
-                let args = [vec!["net".into(), name.into(), verb.into(), "--".into()], rules].concat();
-                k.edit(name, &args, |sb| edit_policy(&mut sb.network, &cmd))?;
-            }
-            None => {
-                Sandbox::load(name)?;
-                let _lock = setup::lock(&config::sandbox_dir(name)?.join("edit.lock"))?;
-                let mut sb = Sandbox::load(name)?;
-                edit_policy(&mut sb.network, &cmd)?;
-                sb.save()?;
-            }
-        },
+        Some(cmd) => {
+            let (verb, rules) = match &cmd {
+                NetCmd::Allow { rules } => ("allow", rules.clone()),
+                NetCmd::Deny { rules } => ("deny", rules.clone()),
+                NetCmd::Remove { rules } => ("remove", rules.clone()),
+                NetCmd::Default { action } => ("default", vec![if *action == Action::Allow { "allow" } else { "deny" }.into()]),
+                _ => unreachable!(),
+            };
+            let args = [vec!["net".into(), name.into(), verb.into(), "--".into()], rules].concat();
+            be.edit(name, &args, |sb| edit_policy(&mut sb.network, &cmd))?;
+        }
     }
     Ok(0)
 }

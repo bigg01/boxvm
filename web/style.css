@@ -72,6 +72,13 @@ label.row { justify-content: space-between; }
 #hosts small { display: block; }
 #hosts button { padding: 3px 9px; font-size: 13px; }
 #host-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#connections { width: min(680px, calc(100vw - 24px)); }
+#connect-where, #snippets p { color: var(--dim); }
+#snippets section { margin: 16px 0; }
+#snippets header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#snippets h3 { margin: 0; }
+#snippets header button { padding: 3px 9px; font-size: 13px; }
+#snippets pre { margin: 6px 0 0; padding: 9px 11px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 #provider-note { color: var(--dim); }
 
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; padding: 20px; width: min(470px, calc(100vw - 24px)); }

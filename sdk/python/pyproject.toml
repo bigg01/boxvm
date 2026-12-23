@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "boxvm"
-version = "0.3.0"
+version = "0.4.0"
 description = "Run agent code in isolated boxvm microVMs"
 readme = "README.md"
 requires-python = ">=3.10"

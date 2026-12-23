@@ -28,6 +28,7 @@
     <header>
       <div><h2 id="name"></h2><p id="facts"></p></div>
       <div class="actions">
+        <button id="connect">Connect</button>
         <button id="toggle"></button>
         <button id="delete" class="danger">Delete</button>
       </div>
@@ -48,6 +49,9 @@
         <h3>Connections</h3>
         <ol id="log"></ol>
         <div id="mounts"></div>
+        <label class="row">Stop when idle for
+          <select id="idle"></select>
+        </label>
       </div>
     </div>
   </section>
@@ -65,6 +69,7 @@
       <label>Disk<input name="disk" placeholder="20G"></label>
     </div>
     <label>Allowed hosts<textarea name="allow" rows="2" placeholder="@pypi&#10;api.example.com:443" spellcheck="false"></textarea><small>One per line, added to those of the template. With none at all, there is no network.</small></label>
+    <label>Stop when idle for<select name="idle_timeout"><option value="">Default</option><option>15m</option><option>1h</option><option>4h</option><option>1d</option><option>never</option></select><small>Without terminal input or output, running commands, or CPU use. The disk is kept. Default: 15m, unless the template or this server sets another.</small></label>
     <label class="local">Shared directories<textarea name="mounts" rows="2" placeholder="/home/me/project&#10;/home/me/data:/data:ro" spellcheck="false"></textarea><small>One per line: host path, optional path in the sandbox, optional :ro</small></label>
     <label class="local">Published ports<input name="ports" placeholder="8080:80" autocomplete="off"><small>Host port, then sandbox port. Separate several with spaces.</small></label>
     <p id="create-error" class="error" role="alert"></p>
@@ -84,6 +89,13 @@
     <p id="host-error" class="error" role="alert"></p>
     <div class="actions"><button type="button" id="machines-close">Close</button><button class="primary" id="add-host-submit">Add machine</button></div>
   </form>
+</dialog>
+
+<dialog id="connections">
+  <h2>Connect to <span id="connect-name"></span></h2>
+  <p id="connect-where"></p>
+  <div id="snippets"></div>
+  <div class="actions"><button id="connect-close">Close</button></div>
 </dialog>
 
 <dialog id="login">

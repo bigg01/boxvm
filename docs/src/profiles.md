@@ -41,8 +41,9 @@ $ boxvm claude
 
 It shares the current directory at the same path, so Claude's changes appear in your
 project at once. The first time it creates a sandbox called `claude-app`; after that
-it opens the same one, with your login and history. Leaving Claude keeps the sandbox
-running until `boxvm stop claude-app`.
+it opens the same one, with your login and history. After [15 idle minutes](config.md#stop-when-idle)
+the sandbox stops, also if Claude is still open; `boxvm claude -- --continue` takes up
+the conversation again.
 
 ```console
 $ boxvm claude -- --continue                        # arguments for Claude Code go after --

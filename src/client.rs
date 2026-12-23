@@ -146,6 +146,9 @@ fn wait_ready(name: &str, mut child: Option<(std::process::Child, std::path::Pat
             if c.try_wait()?.is_some() {
                 bail!("could not start sandbox {name}:\n{}", std::fs::read_to_string(log)?.trim());
             }
+        } else if !crate::daemon::is_running(&run) {
+            // It was on its way down, for example after being idle.
+            return start(name);
         }
         if t.elapsed() > Duration::from_secs(180) {
             bail!("sandbox {name} did not become ready");
@@ -162,8 +165,16 @@ pub fn stop(name: &str) -> Result<()> {
     }
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
-        let mut s = UnixStream::connect(run.join("ctl.sock")).await.context("sandbox is still starting; try again")?;
-        proto::send(&mut s, &Ctl::Stop).await
+        // Without its socket it is starting, or already stopping by itself.
+        let t = Instant::now();
+        while crate::daemon::is_running(&run) {
+            if let Ok(mut s) = UnixStream::connect(run.join("ctl.sock")).await {
+                return proto::send(&mut s, &Ctl::Stop).await;
+            }
+            anyhow::ensure!(t.elapsed() < Duration::from_secs(20), "sandbox {name} is still starting; try again");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok(())
     })?;
     let t = Instant::now();
     while crate::daemon::is_running(&run) {

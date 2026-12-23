@@ -14,6 +14,37 @@ $ podman build -t my-env . && boxvm run -i localhost/my-env
 | `--memory` | `2G`. Memory the sandbox frees goes back to the host |
 | `--disk` | `20G`. Only used space takes up room |
 
+## Stop when idle
+
+A sandbox stops after **15 minutes without activity**, which frees its memory. Its disk
+stays, and the next `exec`, `shell` or `code` starts it again. Running
+programs do not survive that.
+
+```console
+$ boxvm create dev --idle-timeout 2h     # or 90s, 30m, 1d, never
+$ boxvm idle dev                         # show it
+$ boxvm idle dev never                   # change it; applies at once
+```
+
+To change the default for new sandboxes, set `BOXVM_IDLE_TIMEOUT=1h` in your shell. In
+`boxvm.toml` or a [profile](profiles.md), use `idle_timeout = "1h"`. The web UI and
+the terminal UI can change it too.
+
+This counts as activity:
+
+- input or output in a terminal. A terminal that is only left open does not count
+- a command that `boxvm exec` or the API is waiting for, even if it is silent
+- an open connection from an editor or SSH
+- traffic on a published port
+- more than 5% use of one CPU core, for example by a build in the background
+
+> Set `never` for a server that waits for requests. A request does not start a
+> stopped sandbox. The same goes for background programs that mostly wait or
+> download slowly.
+
+`boxvm run` without `--name` has no timeout by default, because the sandbox is deleted when
+it ends.
+
 ## boxvm.toml
 
 Put a `boxvm.toml` in a project to share its settings. `run` and `create` read
@@ -29,6 +60,7 @@ mounts = ["."]
 hide = [".env"]
 protect = [".git/hooks", ".git/config"]
 ports = ["3000"]
+idle_timeout = "1h"
 
 [env]
 NODE_ENV = "development"

@@ -13,6 +13,7 @@ happen. It also works over SSH, and with `--host` and `--k8s`.
 | `e` | Open in VS Code or VSCodium |
 | `s` | Start or stop |
 | `n` | Create: choose a [template](profiles.md) with `tab`, then type a name and the options of `boxvm create` |
+| `i` | Change the [idle timeout](config.md#stop-when-idle) |
 | `D` | Delete, after a question |
 | `a`, `d` | Allow or deny a host. On a connection, it fills in that host |
 | `x` | Remove the selected rule |

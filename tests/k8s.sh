@@ -27,6 +27,9 @@ t_life() {
   mkdir -p "$T/src"; echo c > "$T/src/f"; box cp "$T/src" $n:/tmp >/dev/null; box cp $n:/tmp/src "$T/back"; check "cp both ways" c "$(cat "$T/back/src/f")"
   box stop $n; check "stopped" stopped "$(box ls | grep $n)"
   check "disk and rules survive a new pod" $'keep\nok' "$(box exec $n -- sh -c 'cat /root/f; wget -T8 -qO- http://example.org >/dev/null && echo ok')"
+  box idle $n 3s; for i in $(seq 20); do sleep 1; o=$(box ls | grep $n); [[ $o == *stopped* ]] && break; done; check "stops when idle" stopped "$o"
+  check "and stays down" Succeeded "$(sleep 3; $K get pod boxvm-$n -o jsonpath='{.status.phase}')"
+  box idle $n 1h; check "starts again" keep "$(box exec $n -- cat /root/f)"; check "with the new time" 1h "$($K exec boxvm-$n -c vm -- boxvm idle $n)"
   box rm -f $n; check "nothing left" "[]" "[$($K get pod,pvc,secret -l boxvm.dev/sandbox=$n -o name)]"
 }
 t_run() {
@@ -52,6 +55,6 @@ kubectl create ns boxvm >/dev/null 2>&1 # all scenarios need it
 all=(life run errors web code); [ $# -gt 0 ] && all=("$@")
 for t in "${all[@]}"; do t_$t > "$T/$t.out" 2>&1 & pids+=($!); done
 wait "${pids[@]}"
-for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; done
+for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; grep -q "^ok" "$T/$t.out" || { echo "FAIL  $t reported nothing"; silent=1; }; done
 refute "no ephemeral sandbox is left" tmp- "$(box ls)" | tee "$T/end.out" # not before all scenarios are done
-! grep -qE '^FAIL|command not found' "$T"/*.out
+[ -z "$silent" ] && ! grep -qE '^FAIL|command not found' "$T"/*.out

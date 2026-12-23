@@ -282,6 +282,7 @@ fn create(be: &Backend, name: &str, cwd: &Path, base: &str, mut opts: Create) ->
 pub fn launch(be: &Backend, name: &str, opts: Create, file: Option<(FileConfig, PathBuf)>) -> Result<()> {
     let pull = opts.pull;
     let mut sb = define(name, opts, file, be.0.is_some())?;
+    sb.settle_idle(false)?;
     let Some(k) = &be.0 else {
         note(format!("creating {name} from {}", sb.image));
         return crate::create_local(&mut sb, pull);

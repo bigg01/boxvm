@@ -8,7 +8,7 @@ in the same version as `boxvm`.
 ## Python
 
 ```console
-$ pip install https://github.com/bigg01/boxvm/releases/download/v0.3.0/boxvm-0.3.0-py3-none-any.whl
+$ pip install https://github.com/bigg01/boxvm/releases/download/v0.4.0/boxvm-0.4.0-py3-none-any.whl
 ```
 
 ```python
@@ -28,7 +28,7 @@ One `Boxvm` object can be used from many threads.
 ## TypeScript
 
 ```console
-$ npm install https://github.com/bigg01/boxvm/releases/download/v0.3.0/boxvm-0.3.0.tgz
+$ npm install https://github.com/bigg01/boxvm/releases/download/v0.4.0/boxvm-0.4.0.tgz
 ```
 
 ```ts

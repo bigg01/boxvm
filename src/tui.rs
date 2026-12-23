@@ -34,6 +34,7 @@ enum Ask {
     Create,
     Allow,
     Deny,
+    Idle,
     Delete,
     AddMachine,
     DeleteMachine,
@@ -261,6 +262,7 @@ impl App {
                 let verb = if running { "stop" } else { "start" };
                 return Do::Background(format!("{verb} {n}"), vec![verb.into(), n]);
             }
+            KeyCode::Char('i') => self.ask = Some((Ask::Idle, String::new())),
             KeyCode::Char('D') => self.ask = Some((Ask::Delete, String::new())),
             // On a connection, take its host as a starting point.
             KeyCode::Char(c @ ('a' | 'd')) => {
@@ -338,6 +340,7 @@ impl App {
             }
             Ask::Allow => self.net("allow", text),
             Ask::Deny => self.net("deny", text),
+            Ask::Idle => Do::Background(format!("idle timeout {text} for {}", self.selected), ["idle", "--", &self.selected, text].map(String::from).to_vec()),
             // In the foreground: it asks before it costs money, and shows its progress.
             Ask::AddMachine => {
                 let mut a = vec!["host".to_string()];
@@ -385,7 +388,7 @@ impl App {
             self.draw_ask(f, ask, text);
         }
         if self.help {
-            let rows = ["enter   open a shell (starts the sandbox)", "e       open in VS Code or VSCodium", "s       start or stop", "n       create a sandbox",
+            let rows = ["enter   open a shell (starts the sandbox)", "e       open in VS Code or VSCodium", "s       start or stop", "i       change after how long without activity it stops", "n       create a sandbox",
                 "D       delete the sandbox and its disk", "a / d   allow or deny a host; on a connection, that one", "x       remove the selected rule", "m       remote machines: use, create, start, stop, delete",
                 "tab     next pane        up/down, j/k   move", "q       quit; sandboxes keep running"];
             popup(f, " Keys ", rows.iter().map(|r| Line::from(*r)).collect());
@@ -417,7 +420,7 @@ impl App {
     fn draw_details(&self, f: &mut Frame, area: Rect, b: &Value) {
         let mounts: Vec<_> = b["mounts"].as_array().into_iter().flatten().collect();
         let ports: Vec<String> = b["ports"].as_array().into_iter().flatten().map(|p| format!("{} → {}", p["host"], p["guest"])).collect();
-        let mut info = vec![Line::from(format!(" {}, {} CPUs, {} MiB memory", s(b, "status"), b["cpus"], b["memory_mib"])), Line::from(format!(" {}", clean(s(b, "image"))))];
+        let mut info = vec![Line::from(format!(" {}, {} CPUs, {} MiB memory, idle timeout {}", s(b, "status"), b["cpus"], b["memory_mib"], s(b, "idle_timeout"))), Line::from(format!(" {}", clean(s(b, "image"))))];
         if !ports.is_empty() {
             info.push(Line::from(format!(" ports {}", ports.join(", "))));
         }
@@ -484,6 +487,7 @@ impl App {
                 lines.extend([Line::default(), input, Line::default(), hint("tab where   enter continue   esc cancel")]);
                 popup(f, " Add a machine: name and options ", lines)
             }
+            Ask::Idle => popup(f, " Stop after this long without activity ", vec![input, Line::default(), hint("such as 30m or 2h, or never"), hint("enter apply   esc cancel")]),
             Ask::DeleteMachine => {
                 let m = self.machine().cloned().unwrap_or_default();
                 let what = if m["provider"].is_string() { "Delete it at the provider, with all its sandboxes?" } else { "Forget it? The machine and its sandboxes stay." };

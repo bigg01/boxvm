@@ -59,6 +59,8 @@ export interface CreateOptions {
   disk?: string;
   user?: string;
   workdir?: string;
+  /** Stop after this long without activity, such as `2h` or `never`. Default: `15m`. It starts again when used. */
+  idleTimeout?: string;
 }
 
 export interface RunOptions {
@@ -188,7 +190,8 @@ export class Boxvm {
   /** Create and start a sandbox. With `await using`, it deletes itself. */
   async create(options: CreateOptions = {}): Promise<Sandbox> {
     const name = options.name ?? `sdk-${randomBytes(6).toString('hex')}`;
-    await this.request('POST', '/sandboxes', { ...options, name });
+    const { idleTimeout: idle_timeout, ...rest } = options;
+    await this.request('POST', '/sandboxes', { ...rest, idle_timeout, name });
     return new Sandbox(this, name);
   }
 

@@ -136,5 +136,5 @@ E
 all=(providers machine); [ $# -gt 0 ] && all=("$@")
 for t in "${all[@]}"; do ( mkdir -p "$T/$t"; [ "$t" = providers ] && { export XDG_DATA_HOME=$T/fakedata; mkdir -p "$XDG_DATA_HOME"; }; t_$t ) > "$T/$t.out" 2>&1 & pids+=($!); done
 wait "${pids[@]}"
-for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; done
-! grep -qE '^FAIL|command not found' "$T"/*.out
+for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; grep -q "^ok" "$T/$t.out" || { echo "FAIL  $t reported nothing"; silent=1; }; done
+[ -z "$silent" ] && ! grep -qE '^FAIL|command not found' "$T"/*.out

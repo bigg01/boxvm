@@ -34,6 +34,7 @@ pub struct CreateReq {
     pub net: Option<String>,
     pub ports: Vec<String>,
     pub env: BTreeMap<String, String>,
+    pub idle_timeout: Option<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -146,7 +147,7 @@ impl Ops {
         // `--flag=value` throughout, so that no value can turn into an option.
         let mut a = vec!["create".into(), r.name.clone(), "--no-config".into()];
         let mut opt = |k: &str, v: &str| a.push(format!("--{k}={v}"));
-        for (k, v) in [("profile", &r.profile), ("image", &r.image), ("memory", &r.memory), ("disk", &r.disk), ("user", &r.user), ("workdir", &r.workdir), ("net", &r.net)] {
+        for (k, v) in [("profile", &r.profile), ("image", &r.image), ("memory", &r.memory), ("disk", &r.disk), ("user", &r.user), ("workdir", &r.workdir), ("net", &r.net), ("idle-timeout", &r.idle_timeout)] {
             if let Some(v) = v.as_deref().filter(|v| !v.is_empty()) {
                 opt(k, v);
             }
@@ -190,6 +191,12 @@ impl Ops {
         let mut a = vec!["net".to_string(), name.into(), verb.into(), "--".into()];
         a.extend(rules.iter().cloned());
         self.ok_owned(&a).await.map(drop)
+    }
+
+    pub async fn idle(&self, name: &str, time: &str) -> Result<()> {
+        crate::config::valid_name(name)?;
+        crate::config::parse_idle(time)?;
+        self.ok(&["idle", name, time]).await.map(drop)
     }
 
     pub async fn net_log(&self, name: &str) -> Result<Vec<Value>> {
