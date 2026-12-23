@@ -55,6 +55,7 @@ Follow [Install](docs/src/install.md), or build it with `make install`. Then:
 
 ```console
 $ boxvm run                       # a shell in a new sandbox, deleted when you leave
+$ boxvm claude                    # Claude Code on the current directory, in a sandbox
 $ boxvm serve                     # the web UI
 $ source <(boxvm completion bash) # tab completion; also zsh and fish
 ```
@@ -121,7 +122,7 @@ To release, set the version in `Cargo.toml`, `sdk/python/pyproject.toml`,
 commit, and push a matching tag:
 
 ```console
-$ git tag v0.2.0 && git push origin v0.2.0
+$ git tag v0.3.0 && git push origin v0.3.0
 ```
 
 GitHub Actions then runs the checks and publishes the Linux binary, both SDKs and

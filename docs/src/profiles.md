@@ -36,9 +36,25 @@ it can only change the directories you share and reach the hosts you allow:
 
 ```console
 $ cd ~/code/app
-$ boxvm create claude-app --profile claude -v .
-$ boxvm exec claude-app -- claude
+$ boxvm claude
 ```
+
+It shares the current directory at the same path, so Claude's changes appear in your
+project at once. The first time it creates a sandbox called `claude-app`; after that
+it opens the same one, with your login and history. Leaving Claude keeps the sandbox
+running until `boxvm stop claude-app`.
+
+```console
+$ boxvm claude -- --continue                        # arguments for Claude Code go after --
+$ boxvm claude -- --dangerously-skip-permissions    # no questions; the sandbox is the limit
+$ boxvm claude -a api.example.com --memory 8G       # options for a new sandbox
+$ boxvm net claude-app allow api.example.com        # or allow a host later
+```
+
+Your settings and plugins in `~/.claude` are not shared. The project's `boxvm.toml`
+and `devcontainer.json` are not used, because they must not decide what Claude may do;
+to use one, pass `--config boxvm.toml`. With `--host` or `--k8s`, Claude works on a
+copy of the directory.
 
 In the [web UI](web.md) and the [terminal UI](tui.md), choose the template `claude`
 for a new sandbox, then run `claude` in its shell.
@@ -47,7 +63,8 @@ for a new sandbox, then run `claude` in its shell.
 
 The image has Node.js, Python, git, `gh` and `ripgrep`, but not Claude Code: the
 first start installs the official release from `claude.ai` into the sandbox. Sign in
-with the link it prints, or pass your own key with `-e ANTHROPIC_API_KEY`. The login
+with the link it prints. If `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` is set in your
+shell, `boxvm claude` passes it on for that session, except to other machines. The login
 stays on the sandbox's disk until you delete the sandbox.
 
 - Everything in the sandbox can read that login or key, and send data to the allowed hosts.

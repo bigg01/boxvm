@@ -28,6 +28,15 @@ t_code() {
   printf '#!/bin/sh\necho "$@" > %s/ide\n' "$T" > "$HOME/bin/openide"; chmod +x "$HOME/bin/openide"
   check "local IDE" "boxvm shell $n" "$(PATH=$HOME/bin:$PATH box code --editor openide)"; sleep .3; check "IDE gets the project" "$p" "$(cat "$T/ide")"
 }
+t_claude() { # with a stand-in for Claude Code, which is a large download
+  p=$T/$ID-app; mkdir -p "$p/bin" "$p/.git/hooks"; cd "$p" || return; echo k > .env
+  printf '#!/bin/sh\necho "$PWD [$*] key=$ANTHROPIC_API_KEY env=[$(cat .env)]"; echo made > new; touch .git/hooks/x\n' > bin/claude; chmod +x bin/claude
+  o=$(ANTHROPIC_API_KEY=k1 box claude -i $IMG -m 512M -e "PATH=$p/bin:/usr/bin:/bin" -- -p "a b")
+  check "claude: same path, arguments, key, hidden secrets" "$p [-p a b] key=k1 env=[]" "$o"; check "claude: writes to the project" made "$(cat new)"
+  check "claude: git hooks are protected" "Read-only" "$o"; check "claude: rules" "@anthropic" "$(box net claude-$ID-app)"
+  o=$(box claude -- again); check "claude: the same sandbox again" "[again] key= " "$o"; refute "the key is not stored" k1 "$(box inspect claude-$ID-app)"
+  check "claude: not the home directory" "whole home" "$(HOME=$p box claude --name $ID-h)"
+}
 t_profile() {
   export XDG_CONFIG_HOME=$T/pcfg; w=$T/pw; mkdir -p "$w/.git/hooks"; echo k > "$w/.env"
   box profile new mine --from python >/dev/null; sed -i 's/^allow = .*/allow = ["example.org"]/' "$XDG_CONFIG_HOME/boxvm/profiles/mine.toml"
@@ -149,7 +158,7 @@ P
   a -X DELETE $u/api/sandboxes/$n >/dev/null; refute "delete" $n "$(a $u/api/sandboxes)"; kill $srv
 }
 
-all=(basic files net life mcp web code profile); [ $# -gt 0 ] && all=("$@")
+all=(basic files net life mcp web code profile claude); [ $# -gt 0 ] && all=("$@")
 for t in "${all[@]}"; do t_$t > "$T/$t.out" 2>&1 & pids+=($!); done
 wait "${pids[@]}"
 for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; done

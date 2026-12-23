@@ -1,4 +1,5 @@
 mod agent;
+mod claude;
 mod client;
 mod code;
 mod config;
@@ -75,6 +76,17 @@ enum Cmd {
     },
     /// Open a shell in a sandbox, starting it if needed
     Shell { name: String },
+    /// Run Claude Code on the current directory in a sandbox, creating it if needed
+    #[command(after_help = "Arguments for Claude Code go after `--`, such as: boxvm claude -- --continue\nA new sandbox uses the profile `claude`. With --k8s or --host it gets a copy of the directory.")]
+    Claude {
+        /// Sandbox [default: claude- and the name of the current directory]
+        #[arg(long)]
+        name: Option<String>,
+        #[command(flatten)]
+        opts: Create,
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
     /// Open a sandbox in VS Code or VSCodium, creating it for the current directory if needed
     #[command(after_help = "A new sandbox is set up from boxvm.toml, or else from devcontainer.json, and shares the\ncurrent directory. With --k8s it gets a copy instead.")]
     Code {
@@ -413,6 +425,7 @@ fn real_main() -> Result<i32> {
             be.start(&name)?;
             return be.exec(&name, client::interactive(), ExecArgs::default());
         }
+        Cmd::Claude { name, opts, args } => return claude::main(&be, name, opts, args),
         Cmd::Code { name, editor, opts } => return code::main(&be, name, editor, opts),
         Cmd::Ssh { host } => return code::proxy(&be, &host),
         Cmd::Start { name } => be.start(&name)?,

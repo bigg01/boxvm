@@ -171,12 +171,13 @@ fn devcontainer(text: &str, base: &str) -> Result<Dev> {
 
 // ---- The command ----
 
-fn note(s: impl std::fmt::Display) {
+pub fn note(s: impl std::fmt::Display) {
     // Parts of messages come from project files and the guest.
     eprintln!("boxvm: {}", s.to_string().chars().filter(|c| !c.is_control()).collect::<String>());
 }
 
-fn name_for(dir: &str) -> String {
+/// A sandbox name for a directory.
+pub fn name_for(dir: &str) -> String {
     let s: String = dir.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).take(40).collect();
     s.trim_matches('-').to_string()
 }
@@ -191,19 +192,8 @@ pub fn main(be: &Backend, name: Option<String>, editor: Option<Editor>, opts: Cr
     let editor = find_editor(editor)?;
     ensure!(!editor.is_local() || be.0.is_none(), "{} edits files on this machine, which a remote sandbox does not share; use --editor code, codium or none", editor.program());
 
-    let exists = match &be.0 {
-        Some(k) => k.list()?.iter().any(|(s, _)| s.name == name),
-        None => Sandbox::load(&name).is_ok(),
-    };
     let mut dev = Dev::default();
-    if exists {
-        ensure!(opts == Create::default(), "sandbox {name} already exists; options such as --image only apply to a new one");
-        if derived && be.0.is_none() {
-            ensure!(be.load(&name)?.mounts.iter().any(|m| m.source == cwd),
-                "sandbox {name} exists but does not share this directory; open it with `boxvm code {name}` or choose another name");
-        }
-        note(format!("opening existing sandbox {name}"));
-    } else {
+    if !open_existing(be, &name, &cwd, derived, &opts, "boxvm code")? {
         dev = defer_signals(|| create(be, &name, &cwd, &base, opts))?;
     }
     be.start(&name)?;
@@ -234,6 +224,35 @@ pub fn main(be: &Backend, name: Option<String>, editor: Option<Editor>, opts: Cr
     Ok(0)
 }
 
+/// Whether the sandbox exists; fails if it is not the one that was meant.
+pub fn open_existing(be: &Backend, name: &str, cwd: &Path, derived: bool, opts: &Create, command: &str) -> Result<bool> {
+    let exists = match &be.0 {
+        Some(k) => k.list()?.iter().any(|(s, _)| s.name == name),
+        None => Sandbox::load(name).is_ok(),
+    };
+    if exists {
+        ensure!(*opts == Create::default(), "sandbox {name} already exists; options such as --image only apply to a new one");
+        if derived && be.0.is_none() {
+            ensure!(be.load(name)?.mounts.iter().any(|m| m.source == cwd),
+                "sandbox {name} exists but does not share this directory; open it with `{command} {name}` or choose another name");
+        }
+        note(format!("opening existing sandbox {name}"));
+    }
+    Ok(exists)
+}
+
+/// Share the project directory, by default at the same path.
+pub fn share(cwd: &Path, target: Option<&str>, f: &mut FileConfig) -> Result<()> {
+    ensure!(cwd.parent().is_some() && std::env::var_os("HOME").is_none_or(|h| Path::new(&h) != cwd),
+        "this would share your whole home directory; run it in a project directory");
+    // `:` separates the parts of a mount.
+    ensure!(!cwd.to_str().context("the directory name is not UTF-8")?.contains(':') && !target.is_some_and(|t| t.contains(':')), "the directory name contains ':'");
+    f.mounts.push(target.map_or(".".into(), |t| format!(".:{t}")));
+    // Files that tools on this machine run or trust.
+    f.protect.extend([".git/hooks", ".git/config", ".devcontainer", ".devcontainer.json"].iter().filter(|p| cwd.join(p).exists()).map(|p| p.to_string()));
+    Ok(())
+}
+
 fn create(be: &Backend, name: &str, cwd: &Path, base: &str, mut opts: Create) -> Result<Dev> {
     let mut dev = Dev::default();
     let mut file = None;
@@ -250,23 +269,22 @@ fn create(be: &Backend, name: &str, cwd: &Path, base: &str, mut opts: Create) ->
         }
         let mut f = std::mem::take(&mut dev.config);
         if opts.mounts.is_empty() {
-            ensure!(cwd.parent().is_some() && std::env::var_os("HOME").is_none_or(|h| Path::new(&h) != cwd),
-                "this would share your whole home directory; run it in a project directory");
-            // `:` separates the parts of a mount.
-            ensure!(!cwd.to_str().context("the directory name is not UTF-8")?.contains(':') && !dev.folder.contains(':'), "the directory name contains ':'");
-            f.mounts.push(format!(".:{}", dev.folder));
-            // Files that tools on this machine run or trust.
-            f.protect.extend([".git/hooks", ".git/config", ".devcontainer", ".devcontainer.json"].iter().filter(|p| cwd.join(p).exists()).map(|p| p.to_string()));
+            share(cwd, Some(&dev.folder), &mut f)?;
         }
         file = Some((f, cwd.to_path_buf()));
         opts.no_config = true;
     }
+    launch(be, name, opts, file)?;
+    Ok(dev)
+}
+
+/// Create the sandbox; one that is elsewhere gets copies of the shared directories.
+pub fn launch(be: &Backend, name: &str, opts: Create, file: Option<(FileConfig, PathBuf)>) -> Result<()> {
     let pull = opts.pull;
     let mut sb = define(name, opts, file, be.0.is_some())?;
     let Some(k) = &be.0 else {
         note(format!("creating {name} from {}", sb.image));
-        crate::create_local(&mut sb, pull)?;
-        return Ok(dev);
+        return crate::create_local(&mut sb, pull);
     };
     // Other places cannot see this machine's directories, so it gets copies.
     let mounts = std::mem::take(&mut sb.mounts);
@@ -283,7 +301,7 @@ fn create(be: &Backend, name: &str, cwd: &Path, base: &str, mut opts: Create) ->
     if !mounts.is_empty() {
         note("this sandbox works on a copy: push or copy back your changes before you delete it");
     }
-    Ok(dev)
+    Ok(())
 }
 
 /// Copy a directory into the sandbox, without hidden paths and what git ignores.
