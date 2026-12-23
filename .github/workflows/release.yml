@@ -63,7 +63,7 @@ jobs:
           name=boxvm-$GITHUB_REF_NAME-linux-x86_64
           mkdir -p dist "$name"
           install -m755 bin/boxvm "$name/boxvm"
-          cp README.md "$name/"
+          cp README.md LICENSE-MIT LICENSE-APACHE "$name/"
           tar czf "dist/$name.tar.gz" --owner=0 --group=0 --numeric-owner "$name"
           sed "s|localhost/boxvm:[0-9.]*|ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME#v}|" deploy/k8s.yaml > dist/boxvm-k8s.yaml
           cd dist && sha256sum -- * > SHA256SUMS

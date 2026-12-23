@@ -82,7 +82,7 @@ jobs:
 
   e2e: # real VMs; hosted Linux runners have /dev/kvm
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04 # 24.04 has virtiofsd 1.10, which lacks --translate-uid
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,7 +103,7 @@ jobs:
             sudo modprobe vhost_vsock
           }
           sudo chmod 666 /dev/kvm /dev/vhost-vsock
-          # Ubuntu 24.04 blocks these for unprivileged programs, and bubblewrap needs them.
+          # Ubuntu blocks these for unprivileged programs, and bubblewrap needs them.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Fetch the kernel and images # scenarios run in parallel and have short timeouts
         run: |

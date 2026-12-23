@@ -82,3 +82,9 @@ $ git tag v0.1.0 && git push origin v0.1.0
 
 GitHub Actions then runs every check and publishes the Linux binary and the
 Kubernetes image.
+
+## License
+
+Free for everyone to use, change and share, including commercially, under
+either the [MIT](LICENSE-MIT) or the [Apache 2.0](LICENSE-APACHE) license, as
+you prefer.

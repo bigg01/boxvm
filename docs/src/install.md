@@ -2,7 +2,7 @@
 
 boxvm needs an x86-64 Linux machine with KVM.
 
-1. Install the tools it uses. On Debian and Ubuntu:
+1. Install the tools it uses. On Debian 13, Ubuntu 26.04 or newer:
 
    ```console
    $ sudo apt install qemu-system-x86 qemu-utils virtiofsd bubblewrap podman e2fsprogs
@@ -26,6 +26,9 @@ boxvm needs an x86-64 Linux machine with KVM.
 
    To build it from source instead, run `make install`. [rustup](https://rustup.rs)
    picks the right toolchain by itself.
+
+Shared directories need virtiofsd 1.13 or newer. Ubuntu 24.04 has an older one, so
+there everything works except sharing directories.
 
 The first sandbox downloads a guest kernel. To do that now, or to update the
 kernel later, run `boxvm setup`.
