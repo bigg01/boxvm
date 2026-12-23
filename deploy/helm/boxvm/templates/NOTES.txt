@@ -1,0 +1,13 @@
+Open the web UI:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/boxvm-web {{ .Values.service.port }}
+
+{{ if not .Values.token.value -}}
+It starts once the token exists:
+
+  kubectl -n {{ .Release.Namespace }} create secret generic {{ .Values.token.existingSecret }} --from-literal=token=$(openssl rand -hex 24)
+
+{{ end -}}
+If the namespace enforces Pod Security, it has to permit privileged sandbox pods:
+
+  kubectl label namespace {{ .Release.Namespace }} pod-security.kubernetes.io/enforce=privileged

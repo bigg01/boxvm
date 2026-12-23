@@ -3,12 +3,14 @@ BIN     := target/x86_64-unknown-linux-musl/release/boxvm
 PREFIX  ?= $(HOME)/.local
 # Set this to a registry your cluster can pull from, e.g. registry.example.com/boxvm:0.1.0
 IMAGE   ?= localhost/boxvm:$(VERSION)
+# The name in profiles/claude.toml, so that a local build is used without a download
+AGENT_IMAGE ?= ghcr.io/bigg01/boxvm-agent:latest
 export PROMPT
 PYTHON  ?= python3
 LISTEN  ?= 127.0.0.1:7777
 
 .DEFAULT_GOAL := help
-.PHONY: help build install uninstall serve check lint unit e2e test-k8s example ask test-sdk test-examples docs docs-serve image push deploy clean
+.PHONY: help build install uninstall serve check lint helm unit e2e test-k8s providers test-remote example ask test-sdk test-examples docs docs-serve image image-agent push deploy clean
 
 help: ## Show this help
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -18,18 +20,22 @@ build: ## Build the release binary
 
 install: build ## Install to PREFIX/bin (default ~/.local)
 	install -Dm755 $(BIN) $(DESTDIR)$(PREFIX)/bin/boxvm
+	ln -sf boxvm $(DESTDIR)$(PREFIX)/bin/kubectl-boxvm # makes `kubectl boxvm` work
 
 uninstall: ## Remove the installed binary; keeps sandboxes
-	rm -f $(DESTDIR)$(PREFIX)/bin/boxvm
+	rm -f $(DESTDIR)$(PREFIX)/bin/boxvm $(DESTDIR)$(PREFIX)/bin/kubectl-boxvm
 
 serve: build ## Start the web UI on LISTEN
 	$(BIN) serve --listen $(LISTEN)
 
-check: ## Run lint, unit, e2e and docs in parallel
-	@$(MAKE) --no-print-directory -j4 --output-sync=target lint unit e2e docs
+check: ## Run lint, unit, e2e, provider tests and docs in parallel
+	@$(MAKE) --no-print-directory -j5 --output-sync=target lint unit e2e providers docs
 
 lint: ## Run clippy; warnings are errors
 	cargo clippy --tests -- -D warnings
+
+helm: ## Check the Helm chart; needs helm and PyYAML
+	tests/helm.sh
 
 unit: ## Run unit tests
 	cargo test
@@ -53,6 +59,12 @@ test-examples: build ## Run the examples in all languages
 test-k8s: build ## Test on the current kubectl context; installs into namespace boxvm
 	BOXVM_RUNNER_IMAGE=localhost/boxvm:$(VERSION) tests/k8s.sh
 
+providers: build ## Test the cloud plugins against fake tools
+	tests/remote.sh providers
+
+test-remote: build ## Test remote machines with a nested VM; needs 3 GB of memory and xorriso
+	tests/remote.sh
+
 example: build ## Let Claude Code write and run a program in a sandbox; uses your account
 	examples/claude-code/run.sh
 
@@ -67,6 +79,9 @@ docs-serve: ## Serve the documentation and open it
 
 image: ## Build the Kubernetes image as IMAGE
 	podman build -f deploy/Containerfile -t $(IMAGE) .
+
+image-agent: ## Build the image of the claude profile
+	podman build -t $(AGENT_IMAGE) deploy/agent
 
 push: image ## Build and push IMAGE
 	podman push $(IMAGE)

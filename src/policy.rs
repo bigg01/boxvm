@@ -27,13 +27,17 @@ pub const PRESETS: &[(&str, &[&str])] = &[
     ("@github", &["github.com", "*.github.com", "*.githubusercontent.com", "ghcr.io"]),
     ("@npm", &["registry.npmjs.org", "registry.yarnpkg.com"]),
     ("@pypi", &["pypi.org", "files.pythonhosted.org"]),
+    ("@maven", &["repo.maven.apache.org", "repo1.maven.org", "plugins.gradle.org", "plugins-artifacts.gradle.org", "services.gradle.org"]),
     ("@crates", &["crates.io", "index.crates.io", "static.crates.io", "static.rust-lang.org"]),
     ("@go", &["proxy.golang.org", "sum.golang.org", "go.dev", "dl.google.com"]),
     ("@debian", &["deb.debian.org", "security.debian.org"]),
     ("@ubuntu", &["archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"]),
     ("@alpine", &["dl-cdn.alpinelinux.org"]),
     ("@docker", &["docker.io", "*.docker.io", "*.docker.com", "*.cloudflarestorage.com"]),
-    ("@anthropic", &["api.anthropic.com", "claude.ai", "platform.claude.com"]),
+    ("@vscode", &["marketplace.visualstudio.com", "*.gallery.vsassets.io", "*.gallerycdn.vsassets.io", "update.code.visualstudio.com", "vscode.download.prss.microsoft.com"]),
+    ("@jetbrains", &["download.jetbrains.com", "download-cdn.jetbrains.com", "data.services.jetbrains.com", "plugins.jetbrains.com", "downloads.marketplace.jetbrains.com"]),
+    ("@open-vsx", &["open-vsx.org", "openvsx.eclipsecontent.org"]),
+    ("@anthropic", &["api.anthropic.com", "claude.ai", "claude.com", "platform.claude.com", "downloads.claude.ai"]),
     ("@openai", &["api.openai.com", "auth.openai.com", "chatgpt.com"]),
 ];
 

@@ -26,10 +26,10 @@ pub struct ClusterArgs {
     #[arg(long, env = "BOXVM_CONTEXT")]
     context: Option<String>,
     /// Kubernetes namespace
-    #[arg(long, env = "BOXVM_NAMESPACE", default_value = "boxvm")]
+    #[arg(short, long, env = "BOXVM_NAMESPACE", default_value = "boxvm")]
     namespace: String,
     /// Image of the pods that run the VMs, built from deploy/Containerfile
-    #[arg(long, env = "BOXVM_RUNNER_IMAGE", default_value = concat!("localhost/boxvm:", env!("CARGO_PKG_VERSION")))]
+    #[arg(long, env = "BOXVM_RUNNER_IMAGE", default_value = concat!("ghcr.io/bigg01/boxvm:", env!("CARGO_PKG_VERSION")))]
     runner_image: String,
     /// Storage class for sandbox disks
     #[arg(long, env = "BOXVM_STORAGE_CLASS")]
@@ -40,6 +40,11 @@ pub struct ClusterArgs {
 pub struct Cluster(ClusterArgs);
 
 impl ClusterArgs {
+    /// As a kubectl plugin, everything runs on the cluster.
+    pub fn force(&mut self) {
+        self.k8s = true;
+    }
+
     pub fn cluster(self) -> Option<Cluster> {
         self.k8s.then_some(Cluster(self))
     }
@@ -67,6 +72,25 @@ impl Cluster {
         v.extend(a.context.iter().map(|c| format!("--context={c}")));
         v.extend(a.storage_class.iter().map(|c| format!("--storage-class={c}")));
         v
+    }
+
+    /// Options that name this cluster even if the current context changes, and
+    /// a label for it that works as part of a host name.
+    pub fn pinned(&self) -> Result<(Vec<String>, String)> {
+        let mut a = self.0.clone();
+        let context = match a.context.take() {
+            Some(c) => c,
+            None => setup::run(Command::new("kubectl").args(["config", "current-context"]))?.trim().to_string(),
+        };
+        a.context = Some(context.clone());
+        let mut label: String = context.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).take(30).collect();
+        label = label.trim_matches('-').to_string();
+        if label != context || a.namespace != "boxvm" {
+            // Two clusters must never share a label.
+            let hash = format!("{context}/{}", a.namespace).bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+            label = format!("{label}-{hash:08x}").trim_start_matches('-').to_string();
+        }
+        Ok((Cluster(a).cli_args(), label))
     }
 
     fn kubectl(&self) -> Command {

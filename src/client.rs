@@ -37,6 +37,19 @@ fn window() -> (u16, u16) {
     }
 }
 
+/// When we run for someone over SSH and they disconnect, nobody tells us. But our
+/// output then has no reader any more, so stop, which also stops the command.
+pub fn exit_with_reader() {
+    std::thread::spawn(|| loop {
+        let mut p = libc::pollfd { fd: 1, events: 0, revents: 0 };
+        let n = unsafe { libc::poll(&mut p, 1, -1) };
+        if n > 0 && p.revents & (libc::POLLERR | libc::POLLHUP) != 0 {
+            std::process::exit(129);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    });
+}
+
 pub fn interactive() -> bool {
     std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }

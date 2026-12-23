@@ -52,7 +52,8 @@ $ boxvm mcp --allow @pypi --allow internal.example.com:443 \
 
 > These limits cover the boxvm tools only. An agent that can also run commands
 > on your machine is limited by that agent's own permissions. To contain the
-> agent itself, run it inside a sandbox.
+> agent itself, run it inside a sandbox, for example with the
+> [`claude` profile](profiles.md#claude-code).
 
 ## Use sandboxes on Kubernetes
 

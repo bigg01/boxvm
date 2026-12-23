@@ -10,6 +10,9 @@ boxvm web UI: http://127.0.0.1:7777/#token=…
 Open the printed link. You can create sandboxes, use a terminal, edit network
 rules and watch connections. A connection that no rule allows has an **Allow** button.
 
+A new sandbox can start from a **Template**: a [profile](profiles.md), such as `claude`,
+that sets the image and permissions.
+
 Here `example.com` is allowed and `containerize.ch` is blocked by a **Deny** rule.
 The connection fails in the terminal, and the list shows why:
 
@@ -39,6 +42,13 @@ Send the token as `Authorization: Bearer TOKEN`.
 | `PUT /api/sandboxes/NAME/files?path=/a/b` | The file's content |
 | `POST /api/sandboxes/NAME/net` | `{"action": "allow", "rules": ["example.com:443"]}` |
 | `GET /api/sandboxes/NAME/net/log` | |
+
+| `GET /api/hosts`, `GET /api/providers` | |
+| `POST /api/hosts` | `{"name": "big", "address": "root@203.0.113.7"}` or `{"name": "b1", "provider": "gcp", "options": {}}`; answers before the machine is ready |
+| `POST /api/hosts/NAME/start`, `…/stop`, `…/setup` | |
+| `DELETE /api/hosts/NAME` | Deletes a created machine |
+
+To use a [remote machine](remote.md), add the header `X-Boxvm-Host: NAME`.
 
 Creating also accepts `cpus`, `memory`, `disk`, `user`, `workdir`, `mounts`,
 `hide`, `protect`, `deny`, `net`, `ports` and `env`, with the same meaning as on

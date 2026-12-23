@@ -11,15 +11,21 @@
 - [Control the network](network.md)
 - [Share files](files.md)
 - [Images, resources and boxvm.toml](config.md)
+- [Permission profiles](profiles.md)
+- [VS Code, VSCodium and JetBrains](editors.md)
+- [Terminal UI](tui.md)
 - [Web UI and HTTP API](web.md)
 - [Claude Code, Codex and OpenCode](agents.md)
   - [Example: Claude Code writes and runs a program](example-claude.md)
   - [Skills and example prompts](prompts.md)
 - [Python and TypeScript SDK](sdk.md)
 - [Examples](examples.md)
+- [Remote machines and clouds](remote.md)
 - [Kubernetes](kubernetes.md)
 
 # Reference
 
 - [Security model](security.md)
+- [Threat model](threat-model.md)
+- [Compared with other tools](comparison.md)
 - [Troubleshooting](troubleshooting.md)

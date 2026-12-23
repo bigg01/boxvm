@@ -1,0 +1,26 @@
+# Argo CD: kubectl apply -f deploy/argocd/application.yaml
+# Create the token first; it does not belong in Git:
+#   kubectl create namespace boxvm
+#   kubectl -n boxvm create secret generic boxvm-web --from-literal=token=$(openssl rand -hex 24)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: boxvm
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/bigg01/boxvm.git
+    targetRevision: main # better: a release tag
+    path: deploy/helm/boxvm
+    helm:
+      valuesObject:
+        storageClass: ""
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: boxvm
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]
+    managedNamespaceMetadata:
+      labels: { pod-security.kubernetes.io/enforce: privileged }

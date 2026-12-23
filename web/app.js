@@ -1,6 +1,8 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 let info = {}, boxes = [], current = null, term = null, busy = new Set();
+// The remote machine whose sandboxes are shown; empty is where the server runs them.
+let place = sessionStorage.place || '', providers = [];
 
 // The token arrives in the URL fragment, which browsers never send to servers.
 const given = new URLSearchParams(location.hash.slice(1)).get('token');
@@ -15,10 +17,10 @@ function el(tag, props = {}, ...kids) {
   return e;
 }
 
-async function api(path, method = 'GET', body) {
+async function api(path, method = 'GET', body, host = place) {
   const r = await fetch('/api' + path, {
     method,
-    headers: { Authorization: 'Bearer ' + (sessionStorage.token || ''), ...(body && { 'Content-Type': 'application/json' }) },
+    headers: { Authorization: 'Bearer ' + (sessionStorage.token || ''), ...(host && { 'X-Boxvm-Host': host }), ...(body && { 'Content-Type': 'application/json' }) },
     body: body && JSON.stringify(body),
   });
   if (r.status === 401) {
@@ -44,7 +46,9 @@ const box = () => boxes.find((b) => b.name === current);
 const size = (m) => (m % 1024 ? `${m} MiB` : `${m / 1024} GiB`);
 
 async function refresh() {
-  boxes = await api('/sandboxes');
+  const at = place, list = await api('/sandboxes');
+  if (at !== place) return;
+  boxes = list;
   if (current && !box()) select(null);
   render();
 }
@@ -108,7 +112,7 @@ function openTerminal(name) {
   x.loadAddon(fit);
   x.open($('term'));
   fit.fit();
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/${encodeURIComponent(name)}`);
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/${encodeURIComponent(name)}${place && '?host=' + encodeURIComponent(place)}`);
   ws.binaryType = 'arraybuffer';
   const enc = new TextEncoder();
   const resize = () => ws.readyState === 1 && ws.send(`${x.rows},${x.cols}`);
@@ -127,10 +131,10 @@ function openTerminal(name) {
 }
 
 async function loadLog() {
-  const name = current, b = box();
+  const name = current, at = place, b = box();
   if (!b || (info.backend === 'kubernetes' && b.status !== 'running')) return;
   const log = await api(`/sandboxes/${name}/net/log`);
-  if (name !== current) return;
+  if (name !== current || at !== place) return;
   // Repeats are common; show each destination once, newest first.
   const seen = new Map();
   for (const l of log.reverse()) {
@@ -182,6 +186,13 @@ $('add-rule').onsubmit = async (e) => {
   if (await net(f.action.value, [f.rule.value.trim()])) f.rule.value = '';
 };
 $('new').onclick = () => { $('create-error').textContent = ''; $('create').showModal(); };
+// What a template sets stays in force; the fields below add to it or replace it.
+function showTemplate() {
+  const p = info.profiles.find((p) => p.name === $('template').value);
+  $('template-hint').textContent = p ? `${p.description}. Network: ${p.allow.join(' ') || 'none'}` : 'Image and permissions to start from';
+  $('image-hint').textContent = `Any container image. Default: ${(p?.image || info.default_image).split('/').pop()}`;
+}
+$('template').onchange = showTemplate;
 $('cancel').onclick = () => $('create').close();
 $('create').querySelector('form').onsubmit = async (e) => {
   e.preventDefault();
@@ -189,7 +200,7 @@ $('create').querySelector('form').onsubmit = async (e) => {
   const text = (k) => f.get(k).trim();
   const lines = (k) => text(k).split(k === 'mounts' ? '\n' : /\s+/).map((s) => s.trim()).filter(Boolean);
   const req = { name: text('name'), allow: lines('allow'), mounts: lines('mounts'), ports: lines('ports') };
-  for (const k of ['image', 'memory', 'disk']) if (text(k)) req[k] = text(k);
+  for (const k of ['profile', 'image', 'memory', 'disk']) if (text(k)) req[k] = text(k);
   if (text('cpus')) req.cpus = +text('cpus');
   $('submit').disabled = true;
   $('submit').textContent = 'Creating…';
@@ -198,25 +209,113 @@ $('create').querySelector('form').onsubmit = async (e) => {
     await api('/sandboxes', 'POST', req);
     $('create').close();
     e.target.reset();
+    showTemplate();
     await refresh();
     select(req.name);
   } catch (err) { $('create-error').textContent = err.message; }
   $('submit').disabled = false;
   $('submit').textContent = 'Create sandbox';
 };
+// ---- Remote machines ----
+let hostTimer;
+async function loadHosts() {
+  const hosts = await api('/hosts', 'GET', undefined, '');
+  if (place && !hosts.some((h) => h.name === place)) return usePlace('');
+  $('place').replaceChildren(el('option', { value: '', textContent: 'This machine' }), ...hosts.filter((h) => h.state === 'ready').map((h) => el('option', { value: h.name, textContent: h.name })));
+  $('place').value = place;
+  $('hosts').replaceChildren(...(hosts.length ? hosts.map(hostRow) : [el('li', { className: 'none', textContent: 'None yet. Sandboxes run on this machine.' })]));
+}
+function hostRow(h) {
+  const on = h.status === 'running', working = busy.has('host ' + h.name);
+  const button = (textContent, onclick, className = '') => el('button', { textContent, onclick, className, disabled: working });
+  const run = (path, method) => async () => {
+    busy.add('host ' + h.name);
+    for (const b of row.querySelectorAll('button')) b.disabled = true;
+    try { await api('/hosts/' + h.name + path, method, undefined, ''); } catch (e) { $('host-error').textContent = e.message; }
+    busy.delete('host ' + h.name);
+    loadHosts().catch(toast);
+  };
+  const ask = h.provider ? `Delete ${h.name} (${h.address}) at the provider, with all its sandboxes?` : `Forget ${h.name}? The machine and its sandboxes stay.`;
+  const row = el('li', {},
+    el('span', {}, el('b', { textContent: h.name }), el('small', { textContent: [working ? 'working…' : h.status, h.provider, h.address, h.message].filter(Boolean).join(' · ') })),
+    ...(h.state === 'ready' ? [
+      ...(on && h.name !== place ? [button('Use', () => { $('machines').close(); usePlace(h.name); })] : []),
+      ...(h.provider ? [button(on ? 'Stop' : 'Start', run(on ? '/stop' : '/start', 'POST'))] : [])] : []),
+    ...(h.state === 'failed' ? [button('Try again', run('/setup', 'POST'))] : []),
+    ...(h.state === 'creating' ? [] : [button(h.provider ? 'Delete' : 'Forget', () => { if (confirm(ask)) run('', 'DELETE')(); }, 'danger')]));
+  return row;
+}
+function usePlace(name) {
+  select(null);
+  place = sessionStorage.place = name;
+  boxes = [];
+  render();
+  boot();
+}
+function showProvider() {
+  const p = providers.find((p) => p.name === $('provider').value);
+  $('provider-note').textContent = p ? p.note.replaceAll('`', '') : 'A Linux machine with KVM that you reach with your SSH key, as root or with sudo without a password. boxvm installs what it needs there. Connect to it once with ssh first, so that its host key is known.';
+  $('host-options').replaceChildren(...(p ? p.options.map((o) => el('label', {}, o.name.replace('_', ' '), el('input', { name: 'option ' + o.name, placeholder: o.default, autocomplete: 'off', spellcheck: false }), el('small', { textContent: o.help })))
+    : [el('label', {}, 'Address', el('input', { name: 'address', required: true, placeholder: 'root@203.0.113.7', autocomplete: 'off', spellcheck: false }))]));
+  $('host-error').textContent = p?.missing ? `Not usable yet: ${p.missing}` : '';
+  $('add-host-submit').disabled = !!p?.missing;
+  $('add-host-submit').textContent = p ? 'Create machine' : 'Add machine';
+}
+$('provider').onchange = showProvider;
+$('place').onchange = (e) => usePlace(e.target.value);
+$('manage').onclick = async () => {
+  $('machines').showModal();
+  hostTimer = setInterval(() => loadHosts().catch(() => {}), 5000);
+  try {
+    providers = await api('/providers', 'GET', undefined, '');
+    $('provider').replaceChildren(el('option', { value: '', textContent: 'A machine I already have' }), ...providers.map((p) => el('option', { value: p.name, textContent: p.title })));
+    showProvider();
+    await loadHosts();
+  } catch (e) { $('host-error').textContent = e.message; }
+};
+$('machines-close').onclick = () => $('machines').close();
+$('machines').onclose = () => clearInterval(hostTimer);
+$('add-host').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target), req = { name: f.get('name') };
+  if (f.get('provider')) {
+    req.provider = f.get('provider');
+    req.options = {};
+    for (const [k, v] of f) if (k.startsWith('option ') && v.trim()) req.options[k.slice(7)] = v.trim();
+  } else req.address = f.get('address').trim();
+  $('host-error').textContent = '';
+  $('add-host-submit').disabled = true;
+  try {
+    await api('/hosts', 'POST', req, '');
+    e.target.elements.name.value = '';
+  } catch (err) { $('host-error').textContent = err.message; }
+  $('add-host-submit').disabled = false;
+  loadHosts().catch(toast);
+};
+
 $('login').querySelector('form').onsubmit = (e) => { sessionStorage.token = new FormData(e.target).get('token').trim(); e.target.reset(); boot(); };
 $('login').oncancel = (e) => e.preventDefault();
 
 async function boot() {
   try {
     info = await api('/info');
-    $('backend').textContent = info.backend === 'kubernetes' ? 'Kubernetes' : 'This machine';
-    $('image-hint').textContent = `Any container image. Default: ${info.default_image.split('/').pop()}`;
+    $('backend').textContent = info.backend === 'kubernetes' ? 'Kubernetes' : '';
+    $('place-row').hidden = info.backend === 'kubernetes';
+    if (info.backend !== 'kubernetes') loadHosts().catch(toast);
+    $('version').textContent = `boxvm ${info.version}`;
+    $('author').textContent = info.author;
     $('presets').replaceChildren(...info.presets.map((p) => el('option', { value: p.name, label: p.hosts.join(', ') })));
-    for (const e of document.querySelectorAll('.local')) e.hidden = info.backend === 'kubernetes';
+    $('template').replaceChildren(el('option', { value: '', textContent: 'None' }), ...info.profiles.map((p) => el('option', { value: p.name, textContent: p.name })));
+    showTemplate();
+    for (const e of document.querySelectorAll('.local')) e.hidden = info.backend !== 'local';
     await refresh();
     if (!current && boxes.length) select((boxes.find((b) => b.status === 'running') || boxes[0]).name);
-  } catch (e) { if (!$('login').open) toast(e); }
+  } catch (e) {
+    if ($('login').open) return;
+    toast(e);
+    // A machine that is off or gone must not lock the page.
+    if (place) usePlace('');
+  }
 }
 boot();
 setInterval(() => { if (!document.hidden && !$('login').open && info.backend) refresh().then(loadLog).catch(() => {}); }, 3000);

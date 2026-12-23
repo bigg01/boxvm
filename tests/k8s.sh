@@ -10,6 +10,12 @@ check() { if [[ "$3" == *"$2"* ]]; then echo "ok    $1"; else echo "FAIL  $1: ex
 refute() { if [[ "$3" == *"$2"* ]]; then echo "FAIL  $1: found '$2'"; else echo "ok    $1"; fi; }
 box() { timeout 80 "$B" "$@" </dev/null 2>&1; }
 
+t_code() {
+  export HOME=$T/home XDG_DATA_HOME=$T/data; p=$T/$ID-code; mkdir -p "$HOME" "$p/skip"; cd "$p" || return
+  git init -q; echo skip > .gitignore; echo s > skip/secret; echo hi > f; n=$(basename "$p")
+  h=$(box code --editor none -i $IMG -a @alpine | sed -n 's/^ssh root@//p')
+  check "ssh to a copy of the project, without ignored files" ".git .gitignore f hi" "$(timeout 40 ssh -F "$HOME/.ssh/config" "$h" "cd /workspaces/$n && echo \$(ls -A) \$(cat f)" 2>&1)"
+}
 t_life() {
   n=$ID-life; box create $n -i $IMG --disk 2G -m 512M -a example.com -e FOO=bar >/dev/null
   o=$(box exec $n -- sh -c 'echo $FOO; uname -r; echo keep > /root/f; sync; wget -T4 -qO- http://example.org; exit 4'; echo "code=$?")
@@ -42,7 +48,8 @@ t_web() {
   check "running" '"status":"running"' "$(a $u/sandboxes)"; check "edit policy" "{}" "$(a $u/sandboxes/$n/net -d '{"action":"allow","rules":["foo.com:1"]}')"
   check "delete" "{}" "$(a -X DELETE $u/sandboxes/$n)"; kill $pf
 }
-all=(life run errors web); [ $# -gt 0 ] && all=("$@")
+kubectl create ns boxvm >/dev/null 2>&1 # all scenarios need it
+all=(life run errors web code); [ $# -gt 0 ] && all=("$@")
 for t in "${all[@]}"; do t_$t > "$T/$t.out" 2>&1 & pids+=($!); done
 wait "${pids[@]}"
 for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; done

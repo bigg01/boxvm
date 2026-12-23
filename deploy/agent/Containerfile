@@ -1,0 +1,14 @@
+# Tools for coding agents: Node.js, Python, git, compilers and search.
+# Build: podman build -t ghcr.io/bigg01/boxvm-agent deploy/agent
+FROM docker.io/library/node:24-trixie
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      fd-find gh jq less python3-pip python3-venv ripgrep \
+ && rm -rf /var/lib/apt/lists/*
+# Claude Code is not part of the image: its license does not allow that. This
+# installs the official release in the sandbox when it is first used.
+COPY --chmod=755 claude /usr/local/bin/claude
+ENV NPM_CONFIG_PREFIX=/home/node/.local \
+    PATH=/home/node/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+USER node
+WORKDIR /home/node
+CMD ["bash"]

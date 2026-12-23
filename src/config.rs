@@ -1,6 +1,6 @@
 //! Sandbox definitions, `boxvm.toml`, and where state lives on disk.
 
-use crate::policy::Policy;
+use crate::policy::{Action, Policy};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -13,6 +13,8 @@ pub const DEFAULT_IMAGE: &str = "docker.io/library/buildpack-deps:trixie-scm";
 #[derive(Deserialize, Debug, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct FileConfig {
+    /// Profile to start from.
+    pub profile: Option<String>,
     pub image: Option<String>,
     pub cpus: Option<u32>,
     pub memory: Option<String>,
@@ -20,11 +22,52 @@ pub struct FileConfig {
     pub user: Option<String>,
     pub workdir: Option<String>,
     pub mounts: Vec<String>,
+    /// Make every shared directory read-only.
+    pub read_only: bool,
     pub hide: Vec<String>,
     pub protect: Vec<String>,
     pub ports: Vec<String>,
     pub env: std::collections::BTreeMap<String, String>,
-    pub network: Policy,
+    pub network: NetConfig,
+}
+
+#[derive(Deserialize, Debug, Default)]
+#[serde(default, deny_unknown_fields)]
+pub struct NetConfig {
+    pub default: Option<Action>,
+    pub allow: Vec<String>,
+    pub deny: Vec<String>,
+}
+
+impl NetConfig {
+    pub fn policy(self) -> Policy {
+        Policy { default: self.default.unwrap_or_default(), allow: self.allow, deny: self.deny }
+    }
+}
+
+impl FileConfig {
+    /// Put `top` over this: its values win, and its lists are added.
+    pub fn with(mut self, top: FileConfig) -> FileConfig {
+        fn add(a: &mut Vec<String>, b: Vec<String>) {
+            for x in b {
+                if !a.contains(&x) {
+                    a.push(x);
+                }
+            }
+        }
+        for (a, b) in [(&mut self.image, top.image), (&mut self.memory, top.memory), (&mut self.disk, top.disk), (&mut self.user, top.user), (&mut self.workdir, top.workdir)] {
+            *a = b.or(a.take());
+        }
+        for (a, b) in [(&mut self.mounts, top.mounts), (&mut self.hide, top.hide), (&mut self.protect, top.protect), (&mut self.ports, top.ports),
+            (&mut self.network.allow, top.network.allow), (&mut self.network.deny, top.network.deny)] {
+            add(a, b);
+        }
+        self.cpus = top.cpus.or(self.cpus);
+        self.read_only |= top.read_only;
+        self.env.extend(top.env);
+        self.network.default = top.network.default.or(self.network.default);
+        self
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -54,6 +97,9 @@ pub struct Sandbox {
     pub memory_mib: u64,
     pub disk_mib: u64,
     pub user: Option<String>,
+    /// The uid of `user` in the image, if it could be looked up.
+    #[serde(default)]
+    pub share_uid: Option<u32>,
     pub workdir: Option<String>,
     pub env: Vec<(String, String)>,
     pub mounts: Vec<Mount>,
@@ -95,6 +141,18 @@ pub fn sandbox_dir(name: &str) -> Result<PathBuf> {
     Ok(data_dir()?.join("sandboxes").join(name))
 }
 
+/// Move a finished file into place so that it survives a power failure: without
+/// syncing first, a crash can leave the new name with empty content.
+pub fn replace(tmp: &Path, dest: &Path) -> Result<()> {
+    fs::File::open(tmp)?.sync_all()?;
+    fs::rename(tmp, dest)?;
+    sync_dir(dest.parent().context("path has no directory")?)
+}
+
+pub fn sync_dir(dir: &Path) -> Result<()> {
+    Ok(fs::File::open(dir)?.sync_all()?)
+}
+
 impl Sandbox {
     pub fn load(name: &str) -> Result<Sandbox> {
         let p = sandbox_dir(name)?.join("sandbox.json");
@@ -108,12 +166,14 @@ impl Sandbox {
         let tmp = dir.join(format!(".sandbox.json.{}", std::process::id()));
         let mut f = fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
         serde_json::to_writer_pretty(&mut f, self)?;
-        fs::rename(tmp, dir.join("sandbox.json"))?;
-        Ok(())
+        replace(&tmp, &dir.join("sandbox.json"))
     }
 
     /// The numeric uid shared files should appear to belong to in the guest.
     pub fn share_uid(&self) -> u32 {
+        if let Some(u) = self.share_uid {
+            return u;
+        }
         let u = self.user.as_deref().unwrap_or("0");
         u.split(':').next().and_then(|u| u.parse().ok()).unwrap_or(0)
     }

@@ -1,0 +1,21 @@
+# Terminal UI
+
+```console
+$ boxvm tui
+```
+
+It shows your sandboxes, their network rules and their connections as they
+happen. It also works over SSH, and with `--host` and `--k8s`.
+
+| Key | |
+|---|---|
+| `enter` | Open a shell |
+| `e` | Open in VS Code or VSCodium |
+| `s` | Start or stop |
+| `n` | Create: choose a [template](profiles.md) with `tab`, then type a name and the options of `boxvm create` |
+| `D` | Delete, after a question |
+| `a`, `d` | Allow or deny a host. On a connection, it fills in that host |
+| `x` | Remove the selected rule |
+| `m` | [Remote machines](remote.md): use, add, start, stop, delete |
+| `tab` | Next pane |
+| `?` | All keys |

@@ -3,6 +3,7 @@
 //! page the user visits can send requests there.
 
 use crate::ops::{CreateReq, Exec, Ops};
+use crate::place::Place;
 use anyhow::{Context, Result};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
@@ -87,6 +88,10 @@ pub fn main(ops: Ops, listen: std::net::SocketAddr, until_stdin_closes: bool) ->
             .route("/sandboxes/{name}/exec", post(exec))
             .route("/sandboxes/{name}/files", get(read_file).put(write_file))
             .route("/info", get(info))
+            .route("/hosts", get(hosts).post(add_host))
+            .route("/hosts/{name}", axum::routing::delete(remove_host))
+            .route("/hosts/{name}/{action}", post(host_action))
+            .route("/providers", get(providers))
             .layer(DefaultBodyLimit::max(crate::ops::FILE_CAP))
             .layer(middleware::from_fn_with_state(app.clone(), auth));
         let file = |kind: &'static str, body: &'static str| get(move || async move { ([(header::CONTENT_TYPE, kind)], body) });
@@ -132,30 +137,113 @@ async fn auth(State(app): S, req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-async fn info(State(a): S) -> Json<Value> {
-    let presets: Vec<_> = crate::policy::PRESETS.iter().map(|(n, h)| json!({"name": n, "hosts": h})).collect();
-    Json(json!({"version": env!("CARGO_PKG_VERSION"), "backend": if a.ops.cluster.is_some() { "kubernetes" } else { "local" },
-        "default_image": crate::config::DEFAULT_IMAGE, "presets": presets}))
+/// The place a request is about: this server's own, or the machine it names.
+struct O(Ops);
+
+fn choose(a: &App, host: Option<&str>) -> Result<Ops> {
+    match host.filter(|h| !h.is_empty()) {
+        None => Ok(a.ops.clone()),
+        Some(h) => {
+            hosts_allowed(a)?;
+            Ok(Ops { cluster: Some(Place::Host(crate::host::Host::load(h)?)) })
+        }
+    }
 }
 
-async fn list(State(a): S) -> R<Value> {
-    Ok(Json(a.ops.list().await?))
+impl axum::extract::FromRequestParts<Arc<App>> for O {
+    type Rejection = Fail;
+    async fn from_request_parts(p: &mut axum::http::request::Parts, a: &Arc<App>) -> Result<O, Fail> {
+        let h = p.headers.get("x-boxvm-host").map(|v| v.to_str()).transpose()?;
+        Ok(O(choose(a, h)?))
+    }
 }
-async fn create(State(a): S, Json(r): Json<CreateReq>) -> R<Value> {
-    a.ops.create(&r).await?;
-    a.ops.start(&r.name).await.context("created, but it did not start")?;
+
+/// In a cluster there is no home directory to remember machines in.
+fn hosts_allowed(a: &App) -> Result<()> {
+    anyhow::ensure!(!a.ops.cluster.as_ref().is_some_and(|p| p.is_k8s()), "remote machines are not available on a server that uses Kubernetes");
+    Ok(())
+}
+
+/// Runs `boxvm host ...` and returns its output.
+async fn host_cli(a: &App, args: &[&str]) -> Result<String> {
+    hosts_allowed(a)?;
+    let mut c = tokio::process::Command::new(std::env::current_exe()?);
+    let o = c.arg("host").args(args).env_remove("BOXVM_K8S").env_remove("BOXVM_HOST").stdin(std::process::Stdio::null()).output().await?;
+    let e = String::from_utf8_lossy(&o.stderr);
+    anyhow::ensure!(o.status.success(), "{}", e.trim().lines().last().unwrap_or("failed").trim_start_matches("boxvm: "));
+    Ok(String::from_utf8_lossy(&o.stdout).into())
+}
+
+async fn hosts(State(a): S) -> R<Value> {
+    Ok(Json(serde_json::from_str(&host_cli(&a, &["ls", "--json"]).await?)?))
+}
+async fn providers(State(a): S) -> R<Value> {
+    Ok(Json(serde_json::from_str(&host_cli(&a, &["providers", "--json"]).await?)?))
+}
+
+#[derive(Deserialize)]
+struct HostReq {
+    name: String,
+    /// For a new machine.
+    provider: Option<String>,
+    #[serde(default)]
+    options: std::collections::BTreeMap<String, String>,
+    /// For an existing one: [user@]address[:port]
+    address: Option<String>,
+}
+/// Takes minutes, so it answers when the work has started; the list shows how it goes.
+async fn add_host(State(a): S, Json(r): Json<HostReq>) -> R<Value> {
+    crate::config::valid_name(&r.name)?;
+    let args: Vec<String> = match (r.provider, r.address) {
+        (Some(p), None) => ["create".into(), r.name, format!("--provider={p}"), "--yes".into()].into_iter().chain(r.options.iter().map(|(k, v)| format!("--option={k}={v}"))).collect(),
+        (None, Some(t)) => vec!["add".into(), "--".into(), r.name, t],
+        _ => return Err(anyhow::anyhow!("give either a provider or an address").into()),
+    };
+    let work = tokio::spawn(async move { host_cli(&a, &args.iter().map(String::as_str).collect::<Vec<_>>()).await });
+    // Mistakes such as a missing option show up at once.
+    if let Ok(r) = tokio::time::timeout(Duration::from_secs(3), work).await {
+        r??;
+    }
+    Ok(Json(json!({})))
+}
+async fn host_action(State(a): S, Path((n, action)): Path<(String, String)>) -> R<Value> {
+    crate::config::valid_name(&n)?;
+    if !["start", "stop", "setup"].contains(&action.as_str()) {
+        return Err(anyhow::anyhow!("unknown action").into());
+    }
+    host_cli(&a, &[&action, &n]).await?;
+    Ok(Json(json!({})))
+}
+async fn remove_host(State(a): S, Path(n): Path<String>) -> R<Value> {
+    crate::config::valid_name(&n)?;
+    host_cli(&a, &["rm", "--yes", &n]).await?;
+    Ok(Json(json!({})))
+}
+
+async fn info(O(ops): O) -> Json<Value> {
+    let presets: Vec<_> = crate::policy::PRESETS.iter().map(|(n, h)| json!({"name": n, "hosts": h})).collect();
+    Json(json!({"version": env!("CARGO_PKG_VERSION"), "author": env!("CARGO_PKG_AUTHORS"), "backend": match &ops.cluster { None => "local", Some(p) if p.is_k8s() => "kubernetes", Some(_) => "host" },
+        "default_image": crate::config::DEFAULT_IMAGE, "presets": presets, "profiles": crate::profile::all().unwrap_or_default()}))
+}
+
+async fn list(O(ops): O) -> R<Value> {
+    Ok(Json(ops.list().await?))
+}
+async fn create(O(ops): O, Json(r): Json<CreateReq>) -> R<Value> {
+    ops.create(&r).await?;
+    ops.start(&r.name).await.context("created, but it did not start")?;
     Ok(Json(json!({"name": r.name})))
 }
-async fn remove(State(a): S, Path(n): Path<String>) -> R<Value> {
-    a.ops.remove(&n).await?;
+async fn remove(O(ops): O, Path(n): Path<String>) -> R<Value> {
+    ops.remove(&n).await?;
     Ok(Json(json!({})))
 }
-async fn start(State(a): S, Path(n): Path<String>) -> R<Value> {
-    a.ops.start(&n).await?;
+async fn start(O(ops): O, Path(n): Path<String>) -> R<Value> {
+    ops.start(&n).await?;
     Ok(Json(json!({})))
 }
-async fn stop(State(a): S, Path(n): Path<String>) -> R<Value> {
-    a.ops.stop(&n).await?;
+async fn stop(O(ops): O, Path(n): Path<String>) -> R<Value> {
+    ops.stop(&n).await?;
     Ok(Json(json!({})))
 }
 
@@ -164,12 +252,12 @@ struct NetReq {
     action: String,
     rules: Vec<String>,
 }
-async fn net(State(a): S, Path(n): Path<String>, Json(r): Json<NetReq>) -> R<Value> {
-    a.ops.net(&n, &r.action, &r.rules).await?;
+async fn net(O(ops): O, Path(n): Path<String>, Json(r): Json<NetReq>) -> R<Value> {
+    ops.net(&n, &r.action, &r.rules).await?;
     Ok(Json(json!({})))
 }
-async fn net_log(State(a): S, Path(n): Path<String>) -> R<Vec<Value>> {
-    Ok(Json(a.ops.net_log(&n).await?))
+async fn net_log(O(ops): O, Path(n): Path<String>) -> R<Vec<Value>> {
+    Ok(Json(ops.net_log(&n).await?))
 }
 
 #[derive(Deserialize)]
@@ -183,31 +271,40 @@ struct ExecReq {
     stdin: String,
     timeout_seconds: Option<u64>,
 }
-async fn exec(State(a): S, Path(n): Path<String>, Json(r): Json<ExecReq>) -> R<crate::ops::Output> {
+async fn exec(O(ops): O, Path(n): Path<String>, Json(r): Json<ExecReq>) -> R<crate::ops::Output> {
     if r.command.is_empty() {
         return Err(anyhow::anyhow!("command is empty").into());
     }
     let timeout = r.timeout_seconds.map(Duration::from_secs);
-    Ok(Json(a.ops.exec(&n, Exec { argv: r.command, workdir: r.workdir, user: r.user, env: r.env, stdin: r.stdin.into_bytes(), timeout }).await?))
+    Ok(Json(ops.exec(&n, Exec { argv: r.command, workdir: r.workdir, user: r.user, env: r.env, stdin: r.stdin.into_bytes(), timeout }).await?))
 }
 
 #[derive(Deserialize)]
 struct FileQuery {
     path: String,
 }
-async fn read_file(State(a): S, Path(n): Path<String>, Query(q): Query<FileQuery>) -> Result<Vec<u8>, Fail> {
-    Ok(a.ops.read_file(&n, &q.path).await?)
+async fn read_file(O(ops): O, Path(n): Path<String>, Query(q): Query<FileQuery>) -> Result<Vec<u8>, Fail> {
+    Ok(ops.read_file(&n, &q.path).await?)
 }
-async fn write_file(State(a): S, Path(n): Path<String>, Query(q): Query<FileQuery>, body: axum::body::Bytes) -> R<Value> {
-    a.ops.write_file(&n, &q.path, &body).await?;
+async fn write_file(O(ops): O, Path(n): Path<String>, Query(q): Query<FileQuery>, body: axum::body::Bytes) -> R<Value> {
+    ops.write_file(&n, &q.path, &body).await?;
     Ok(Json(json!({})))
 }
 
-async fn terminal(State(a): S, Path(name): Path<String>, ws: WebSocketUpgrade) -> Response {
+#[derive(Deserialize)]
+struct WsQuery {
+    host: Option<String>,
+}
+async fn terminal(State(a): S, Path(name): Path<String>, Query(q): Query<WsQuery>, ws: WebSocketUpgrade) -> Response {
     ws.on_upgrade(move |mut s| async move {
         let first = tokio::time::timeout(Duration::from_secs(10), s.recv()).await;
         let ok = matches!(&first, Ok(Some(Ok(Message::Text(t)))) if same(t, &a.token));
-        let r = if ok { shell(&a, &name, &mut s).await } else { Err(anyhow::anyhow!("wrong or missing token")) };
+        let r = if ok {
+            match choose(&a, q.host.as_deref()) {
+                Ok(ops) => shell(&ops, &name, &mut s).await,
+                Err(e) => Err(e),
+            }
+        } else { Err(anyhow::anyhow!("wrong or missing token")) };
         if let Err(e) = r {
             let _ = s.send(Message::Text(format!("{e:#}").into())).await;
         }
@@ -216,11 +313,11 @@ async fn terminal(State(a): S, Path(name): Path<String>, ws: WebSocketUpgrade) -
 }
 
 /// Text frames from the browser are "rows,cols"; binary frames are keystrokes.
-async fn shell(a: &App, name: &str, s: &mut WebSocket) -> Result<()> {
+async fn shell(ops: &Ops, name: &str, s: &mut WebSocket) -> Result<()> {
     crate::config::valid_name(name)?;
     let pty = nix::pty::openpty(None, None)?;
     nix::fcntl::fcntl(&pty.master, nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::FD_CLOEXEC))?;
-    let mut c = a.ops.command(&["shell".into(), name.into()])?;
+    let mut c = ops.command(&["shell".into(), name.into()])?;
     c.env("TERM", "xterm-256color").stdin(pty.slave.try_clone()?).stdout(pty.slave.try_clone()?).stderr(pty.slave);
     unsafe {
         c.pre_exec(|| {
