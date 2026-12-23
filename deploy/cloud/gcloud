@@ -1,0 +1,15 @@
+#!/bin/bash
+# Runs gcloud, bq or gsutil, after installing them from dl.google.com if needed.
+sdk=$HOME/google-cloud-sdk
+if [ ! -e "$sdk/.ready" ]; then
+  echo "Installing the Google Cloud CLI from dl.google.com. This happens once per sandbox and takes a minute." >&2
+  (
+    set -e
+    exec 9> "$HOME/.gcloud-install"; flock 9; [ ! -e "$sdk/.ready" ] || exit 0
+    get https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-596.0.1-linux-x86_64.tar.gz 75a98e5fd27078170a9ad33ff87a630d1248595cacf91b464a9c341b2213de61 /tmp/gcloud.tgz
+    rm -rf "$sdk"; tar -xzf /tmp/gcloud.tgz -C "$HOME"; rm /tmp/gcloud.tgz
+    "$sdk/bin/gcloud" components install --quiet gke-gcloud-auth-plugin
+    touch "$sdk/.ready"
+  ) </dev/null >"$HOME/.gcloud-install.log" 2>&1 || { tail -n 5 "$HOME/.gcloud-install.log" >&2; echo "It failed. Does the sandbox allow @gcp?" >&2; exit 1; }
+fi
+exec "$sdk/bin/${0##*/}" "$@"

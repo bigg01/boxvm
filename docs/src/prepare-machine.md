@@ -43,7 +43,7 @@ As root, this creates a user `boxvm` that runs the sandboxes. With another user 
 the machine as root:
 
 ```console
-# curl -fsSLO https://raw.githubusercontent.com/bigg01/boxvm/v0.5.0/assets/prepare-host.sh
+# curl -fsSLO https://raw.githubusercontent.com/bigg01/boxvm/v0.6.0/assets/prepare-host.sh
 # less prepare-host.sh
 # sh prepare-host.sh boxvm
 ```

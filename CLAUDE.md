@@ -63,6 +63,7 @@ One static binary plays every role: CLI, per-sandbox host daemon (`__daemon`), g
 
 - Files in `web/`, `profiles/`, `providers/` and `assets/logo.svg` are embedded with `include_str!`. A new file in `web/` needs a route in `serve.rs`, and a new top-level directory needs a `COPY` in `deploy/Containerfile`. `assets/prepare-host.sh` is embedded too, and `docs/src/prepare-machine.md` shows it. The logo is copied to `docs/theme/favicon.svg` and `docs/src/images/logo.svg`.
 - `deploy/k8s.yaml` and the chart in `deploy/helm/boxvm` must render the same objects; `make helm` checks it. `appVersion` follows `Cargo.toml`.
+- `deploy/cloud` builds the images of the `aws`, `azure` and `gcp` profiles; run `make image-cloud && tests/cloud.sh` after a change. Its prompt must never put text from files or git into `PS1` directly, because bash would run `$(...)` in it. The gcloud CLI is not in the image, for its license.
 - The two SDKs have the same API and the same tools; change both, and `docs/src/sdk.md`.
 - `docs/src/examples.md` includes code by `ANCHOR` comments in the examples.
 - Plugin versions in `plugins/boxvm/.claude-plugin` and `.codex-plugin` match each other, independent of `Cargo.toml`. The release tag must match `Cargo.toml` and both SDKs, and `deploy/k8s.yaml` names the image version twice.

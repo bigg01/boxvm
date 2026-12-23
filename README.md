@@ -28,6 +28,7 @@ $ boxvm run -i python:3.13 -a @pypi -v . -- sh -c 'pip install -q requests && py
 - No network until you allow a host. Rules apply live, and every attempt is logged.
 - Shared directories can be read-only, or have parts hidden or protected.
 - [Permission profiles](docs/src/profiles.md) for Claude Code, Node, Python, Go, Java and Rust, or your own.
+- [Cloud shells](docs/src/cloud-shells.md) for AWS, Azure and Google Cloud administrators.
 
 **Use it from**
 
@@ -122,7 +123,7 @@ To release, set the version in `Cargo.toml`, `sdk/python/pyproject.toml`,
 commit, and push a matching tag:
 
 ```console
-$ git tag v0.5.0 && git push origin v0.5.0
+$ git tag v0.6.0 && git push origin v0.6.0
 ```
 
 GitHub Actions then runs the checks and publishes the Linux binary, both SDKs and

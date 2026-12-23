@@ -16,6 +16,7 @@ $ boxvm run --profile python -v .
 | `java` | Maven Central, Gradle, GitHub | `maven:3-eclipse-temurin-21` |
 | `agent` | Claude and OpenAI APIs, npm, PyPI, GitHub | `node:24` |
 | `claude` | Claude, npm, PyPI, GitHub | `boxvm-agent`, see [below](#claude-code) |
+| `aws`, `azure`, `gcp` | That cloud, GitHub, OpenTofu registry | A [shell for cloud administrators](cloud-shells.md) |
 | `offline` | none | default |
 | `review` | none; shared directories are read-only | default |
 
