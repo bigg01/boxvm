@@ -1,7 +1,7 @@
 # title: Amazon EC2
 # needs: aws
 # note: Uses your `aws` login and default VPC. Costs money until you delete it; when stopped, only for the disk.
-# option: type=m8i.large | Instance type; only c8i, m8i and r8i can run VMs
+# option: type=m8i.large | Instance type; only Intel types such as m8i, m7i, c8i and r8i can run VMs
 # option: region= | Default: the one from your aws configuration
 # option: disk=60 | Disk in GB
 # option: ssh_from= | Network that may connect, such as 203.0.113.7/32. Default: your current address

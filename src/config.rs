@@ -30,6 +30,8 @@ pub struct FileConfig {
     pub env: std::collections::BTreeMap<String, String>,
     /// Such as `30m` or `never`.
     pub idle_timeout: Option<String>,
+    /// MCP plugins. Only from a template, never from a project.
+    pub mcp: Vec<String>,
     pub network: NetConfig,
 }
 
@@ -60,7 +62,7 @@ impl FileConfig {
         for (a, b) in [(&mut self.image, top.image), (&mut self.memory, top.memory), (&mut self.disk, top.disk), (&mut self.user, top.user), (&mut self.workdir, top.workdir), (&mut self.idle_timeout, top.idle_timeout)] {
             *a = b.or(a.take());
         }
-        for (a, b) in [(&mut self.mounts, top.mounts), (&mut self.hide, top.hide), (&mut self.protect, top.protect), (&mut self.ports, top.ports),
+        for (a, b) in [(&mut self.mounts, top.mounts), (&mut self.hide, top.hide), (&mut self.protect, top.protect), (&mut self.ports, top.ports), (&mut self.mcp, top.mcp),
             (&mut self.network.allow, top.network.allow), (&mut self.network.deny, top.network.deny)] {
             add(a, b);
         }
@@ -109,6 +111,9 @@ pub struct Sandbox {
     /// Stop after this long without activity; 0 is never.
     #[serde(default)]
     pub idle_secs: Option<u64>,
+    /// MCP plugins it may use; see `gateway.rs`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<String>,
     pub network: Policy,
 }
 
@@ -319,7 +324,7 @@ pub fn attach_paths(mounts: &mut [Mount], hide: &[PathBuf], protect: &[PathBuf])
 pub fn guard_state(mounts: &mut [Mount], state: &Path) -> Result<()> {
     for m in mounts {
         if m.source.starts_with(state) {
-            bail!("refusing to mount boxvm's own state directory {}", state.display());
+            bail!("refusing to mount boxvm's own directory {}", state.display());
         }
         if let Ok(r) = state.strip_prefix(&m.source) {
             m.hide.push(r.to_path_buf());

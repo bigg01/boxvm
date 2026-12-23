@@ -10,6 +10,8 @@ mod mcp;
 mod ops;
 mod place;
 mod policy;
+mod gateway;
+mod preset;
 mod profile;
 mod proto;
 mod serve;
@@ -173,6 +175,16 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<NetCmd>,
     },
+    /// List MCP plugins, or choose which ones a sandbox may use. Applies immediately
+    Mcps {
+        /// Sandbox
+        name: Option<String>,
+        /// Ask the server of this plugin which tools it has
+        #[arg(long, value_name = "PLUGIN", conflicts_with = "name")]
+        tools: Option<String>,
+        #[command(subcommand)]
+        cmd: Option<McpsCmd>,
+    },
     /// List permission profiles, or add your own
     #[command(visible_alias = "template")]
     Profile {
@@ -212,6 +224,27 @@ enum Cmd {
     Mkfs { tree: PathBuf, out: PathBuf },
     #[command(name = "__initrd", hide = true)]
     Initrd { dir: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum McpsCmd {
+    /// Let the sandbox use these plugins
+    Allow { #[arg(required = true)] plugins: Vec<String> },
+    /// Stop that
+    Remove { #[arg(required = true)] plugins: Vec<String> },
+    /// Show which tools were used or refused
+    Log {
+        #[arg(short, long)]
+        follow: bool,
+        /// Only show refused ones
+        #[arg(short, long)]
+        denied: bool,
+        #[arg(long)]
+        json: bool,
+        /// Start with the last N entries
+        #[arg(long, value_name = "N")]
+        last: Option<usize>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -360,6 +393,9 @@ struct Create {
     /// Stop after this long without activity, e.g. 30m or 2h, or `never` [default: 15m]
     #[arg(long, value_name = "TIME")]
     idle_timeout: Option<String>,
+    /// Let it use the allowed tools of this MCP plugin; see `boxvm mcps`
+    #[arg(long, value_name = "PLUGIN")]
+    mcp: Vec<String>,
 }
 
 fn main() {
@@ -476,6 +512,7 @@ fn real_main() -> Result<i32> {
         Cmd::Stats { names, json } => stats(&be, names, json)?,
         Cmd::Inspect { name } => println!("{}", serde_json::to_string_pretty(&be.load(&name)?)?),
         Cmd::Net { name, cmd } => return net(&be, &name, cmd),
+        Cmd::Mcps { name, tools, cmd } => mcps(&be, name, tools, cmd)?,
         Cmd::Cp { source, target } => return cp(&be, &source, &target),
         Cmd::Profile { cmd } => match cmd.unwrap_or(ProfileCmd::Ls) {
             ProfileCmd::Ls => profile::list()?,
@@ -730,10 +767,19 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
         (None, None) => Default::default(),
     };
 
+    // Plugins use your logins. A project must not decide that, not even by choosing a profile.
+    if !file.mcp.is_empty() {
+        bail!("`mcp` only works in a profile; use --mcp for this sandbox");
+    }
+
     // A profile lies below everything else, and its paths belong to no directory.
     let mut everywhere = (vec![], vec![]);
     if let Some(p) = o.profile.as_ref().or(file.profile.as_ref()) {
         let mut p = profile::load(p)?;
+        if o.profile.is_none() && !p.mcp.is_empty() {
+            eprintln!("boxvm: the project chose this profile, so its MCP plugins are off; use --mcp to allow them");
+            p.mcp.clear();
+        }
         everywhere = (std::mem::take(&mut p.hide), std::mem::take(&mut p.protect));
         file = p.with(file);
     }
@@ -768,12 +814,28 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
     }
     if !mounts.is_empty() {
         config::guard_state(&mut mounts, &config::data_dir()?.canonicalize()?)?;
+        // Whoever changes these files decides where your logins are sent. It has to
+        // exist, or the sandbox could create it.
+        config::guard_state(&mut mounts, &config::private_dir(profile::config_dir()?)?.canonicalize()?)?;
+    }
+
+    let mut mcp = file.mcp;
+    mcp.extend(o.mcp);
+    mcp.sort();
+    mcp.dedup();
+    if remote && !mcp.is_empty() {
+        bail!("MCP plugins only work for sandboxes on this machine");
+    }
+    for p in &mcp {
+        gateway::Plugin::load(p)?;
     }
 
     let mut network = file.network.policy();
     network.allow.extend(o.allow);
     network.deny.extend(o.deny);
     network.default = o.net.unwrap_or(network.default);
+    network.allow = preset::expand(&network.allow)?;
+    network.deny = preset::expand(&network.deny)?;
     network.compile()?;
 
     let image_name = o.image.or(file.image).unwrap_or_else(|| config::DEFAULT_IMAGE.into());
@@ -801,6 +863,7 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
         mounts,
         ports,
         idle_secs: o.idle_timeout.or(file.idle_timeout).map(|t| config::parse_idle(&t)).transpose()?,
+        mcp,
         network,
     })
 }
@@ -1027,7 +1090,7 @@ fn resize(be: &Backend, name: &str, cpus: Option<u32>, memory: Option<String>, r
 fn net(be: &Backend, name: &str, cmd: Option<NetCmd>) -> Result<i32> {
     match cmd {
         Some(NetCmd::Presets) => {
-            for (n, h) in policy::PRESETS {
+            for (n, h) in preset::all()? {
                 println!("{n:<12} {}", h.join(" "));
             }
         }
@@ -1040,9 +1103,12 @@ fn net(be: &Backend, name: &str, cmd: Option<NetCmd>) -> Result<i32> {
                 a.extend(last.map(|n| format!("--last={n}")));
                 return k.exec(name, false, &a);
             }
-            net_log(name, follow, denied, json, last)?;
+            show_log(name, "net.log", follow, denied, json, last)?;
         }
-        Some(cmd) => {
+        Some(mut cmd) => {
+            if let NetCmd::Allow { rules } | NetCmd::Deny { rules } | NetCmd::Remove { rules } = &mut cmd {
+                *rules = preset::expand(rules)?;
+            }
             let (verb, rules) = match &cmd {
                 NetCmd::Allow { rules } => ("allow", rules.clone()),
                 NetCmd::Deny { rules } => ("deny", rules.clone()),
@@ -1057,8 +1123,54 @@ fn net(be: &Backend, name: &str, cmd: Option<NetCmd>) -> Result<i32> {
     Ok(0)
 }
 
-fn net_log(name: &str, follow: bool, denied: bool, json: bool, last: Option<usize>) -> Result<()> {
-    let path = config::sandbox_dir(name)?.join("net.log");
+fn mcps(be: &Backend, name: Option<String>, tools: Option<String>, cmd: Option<McpsCmd>) -> Result<()> {
+    if let Some(p) = tools {
+        return gateway::list_tools(&p);
+    }
+    let Some(name) = name else {
+        if cmd.is_some() {
+            bail!("which sandbox? Use: boxvm mcps SANDBOX allow|remove|log");
+        }
+        return gateway::list();
+    };
+    if be.0.is_some() {
+        bail!("MCP plugins only work for sandboxes on this machine");
+    }
+    match cmd {
+        None => be.load(&name)?.mcp.iter().for_each(|p| println!("{p}")),
+        Some(McpsCmd::Log { follow, denied, json, last }) => {
+            be.load(&name)?;
+            show_log(&name, "mcp.log", follow, denied, json, last)?;
+        }
+        Some(McpsCmd::Allow { plugins }) => {
+            for p in &plugins {
+                gateway::Plugin::load(p)?;
+            }
+            let own = config::private_dir(profile::config_dir()?)?.canonicalize()?;
+            be.edit(&name, &[], |sb| {
+                // Made by an older version, which did not hide it.
+                if sb.mounts.iter().any(|m| own.strip_prefix(&m.source).is_ok_and(|r| !m.hide.iter().any(|h| r.starts_with(h)))) {
+                    bail!("sandbox {} can see {}, so it could change the plugins; create a new one", sb.name, own.display());
+                }
+                sb.mcp.extend(plugins);
+                sb.mcp.sort();
+                sb.mcp.dedup();
+                Ok(())
+            })?;
+        }
+        Some(McpsCmd::Remove { plugins }) => be.edit(&name, &[], |sb| {
+            if let Some(p) = plugins.iter().find(|p| !sb.mcp.contains(p)) {
+                bail!("the sandbox does not use {p:?}");
+            }
+            sb.mcp.retain(|p| !plugins.contains(p));
+            Ok(())
+        })?,
+    }
+    Ok(())
+}
+
+fn show_log(name: &str, file: &str, follow: bool, denied: bool, json: bool, last: Option<usize>) -> Result<()> {
+    let path = config::sandbox_dir(name)?.join(file);
     let show = |line: &str| {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return };
         let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
@@ -1072,7 +1184,11 @@ fn net_log(name: &str, follow: bool, denied: bool, json: bool, last: Option<usiz
         // The host name comes from the guest: never print control characters.
         let ip = Some(s("ip")).filter(|i| *i != s("host")).unwrap_or_default();
         let detail = [ip, s("reason").escape_debug().to_string()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("  ");
-        println!("{} {:<5} {}:{}  {detail}", s("time"), s("verdict"), s("host").escape_debug(), v["port"]);
+        let what = match v.get("plugin") {
+            Some(_) => format!("{} {}", s("plugin").escape_debug(), s("tool").escape_debug()),
+            None => format!("{}:{}", s("host").escape_debug(), v["port"]),
+        };
+        println!("{}", format!("{} {:<5} {what}  {detail}", s("time"), s("verdict")).trim_end());
     };
     let mut pos = 0;
     if let (Some(n), Ok(text)) = (last, fs::read_to_string(&path)) {

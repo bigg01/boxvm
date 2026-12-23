@@ -1,3 +1,8 @@
 # The binary is also the guest's init, so it has to be fully static.
 [build]
 target = "x86_64-unknown-linux-musl"
+
+# For the C parts of the TLS library. They need no C library, so the usual compiler will do.
+[env]
+CC_x86_64_unknown_linux_musl = "gcc"
+CFLAGS_x86_64_unknown_linux_musl = "-U_FORTIFY_SOURCE"
