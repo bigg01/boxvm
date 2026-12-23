@@ -8,7 +8,7 @@ in the same version as `boxvm`.
 ## Python
 
 ```console
-$ pip install https://github.com/bigg01/boxvm/releases/download/v0.6.0/boxvm-0.6.0-py3-none-any.whl
+$ pip install https://github.com/bigg01/boxvm/releases/download/v0.7.0/boxvm-0.7.0-py3-none-any.whl
 ```
 
 ```python
@@ -28,7 +28,7 @@ One `Boxvm` object can be used from many threads.
 ## TypeScript
 
 ```console
-$ npm install https://github.com/bigg01/boxvm/releases/download/v0.6.0/boxvm-0.6.0.tgz
+$ npm install https://github.com/bigg01/boxvm/releases/download/v0.7.0/boxvm-0.7.0.tgz
 ```
 
 ```ts
@@ -57,6 +57,7 @@ It needs Node.js 20 or later. `await using` works too.
 | `write_file`, `read_file` | `writeFile`, `readFile` | Text or binary, up to 64 MiB |
 | `allow`, `deny`, `remove_rules` | `allow`, `deny`, `removeRules` | Applies at once |
 | `network_log()` | `networkLog()` | Every connection attempt |
+| `export()` | same | The settings, for `create(config=…)`: [the same sandbox again](tasks.md#create-the-same-sandbox-again) |
 | `start`, `stop`, `delete` | same | |
 
 A command that fails is a result with a `code`, not an exception, unless you set

@@ -24,6 +24,33 @@ $ boxvm run -i python:3.13 -a @pypi -v . -- sh -c 'pip install -q requests && py
 New here? [Install](install.md) it, then follow [First sandbox](quickstart.md). For
 recipes, see [Everyday tasks](tasks.md).
 
+## See and control everything
+
+**The [web UI](web.md)** has a terminal for each sandbox, its connections as they happen, and
+a button to allow what was refused. Start it with `boxvm serve`.
+
+[![Claude Code in a sandbox in the web UI, next to its rules and connections](images/web-ui-claude.png)](web.md)
+
+**The [terminal UI](tui.md)** does the same without a browser, also over SSH. Start it with
+`boxvm tui`.
+
+[![The terminal UI: sandboxes, rules and connections](images/tui.png)](tui.md)
+
+## Start from a template
+
+A [profile](profiles.md) is a ready-made set of tools and permissions. Choose one in either
+UI, or with `--profile`:
+
+<div class="shots">
+<figure><a href="profiles.html#claude-code"><img src="images/web-ui-claude.png" alt="Claude Code in a sandbox"></a><figcaption><b>claude</b>: Claude Code, limited to one directory and the hosts it needs. <code>boxvm claude</code></figcaption></figure>
+<figure><a href="browser.html"><img src="images/browser.png" alt="Chromium in a sandbox, in the web UI"></a><figcaption><b>browser</b>: Chromium for links you do not trust. It opens only sites you allow.</figcaption></figure>
+<figure><a href="cloud-shells.html"><img src="images/cloud-aws.png" alt="The AWS shell"></a><figcaption><b>aws</b>, <b>azure</b>, <b>gcp</b>, <b>hetzner</b>: a cloud shell that asks before it deletes in production.</figcaption></figure>
+<figure><a href="cloud-shells.html"><img src="images/cloud-gcp.png" alt="The Google Cloud shell with a list of clusters"></a><figcaption>Each cloud has its own tools, colors and tab completion.</figcaption></figure>
+</div>
+
+There are more for [Python, Node, Go, Java and Rust](profiles.md), for work without any
+network, and you can [write your own](profiles.md#add-your-own).
+
 ## What people use it for
 
 - **Coding agents.** Let Claude Code or another agent work without watching every command.

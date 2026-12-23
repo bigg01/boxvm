@@ -238,7 +238,7 @@ impl Server {
             "sandbox_network_log" => {
                 let a: NameArg = parse(args)?;
                 self.limits.check_name(&a.sandbox)?;
-                let log = self.ops.net_log(&a.sandbox).await?;
+                let log = self.ops.net_log(&a.sandbox, false).await?;
                 let lines: Vec<_> = log.iter().map(|l| l.to_string()).collect();
                 Ok(if lines.is_empty() { "no connection attempts".into() } else { clip(&lines.join("\n")) })
             }

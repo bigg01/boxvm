@@ -71,6 +71,9 @@ allow = ["@npm", "@github", "host.internal:5432"]
 deny = []
 ```
 
+To start with a [git repository](tasks.md#start-with-a-git-repository), add `clone`, and
+if you like `branch`, `depth` and `clone_dir`.
+
 Two more keys: `profile` starts from a [permission profile](profiles.md), and
 `read_only = true` makes all shared directories read-only.
 

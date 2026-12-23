@@ -125,3 +125,5 @@ jobs:
       - run: make image-agent
       - run: make image-cloud
       - run: tests/cloud.sh
+      - run: make image-browser
+      - run: tests/browser.sh

@@ -10,36 +10,66 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_IMAGE: &str = "docker.io/library/buildpack-deps:trixie-scm";
 
 /// Contents of `boxvm.toml`. Relative paths are relative to the file.
-#[derive(Deserialize, Debug, Default)]
+#[derive(Serialize, Deserialize, Debug, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct FileConfig {
     /// Profile to start from.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cpus: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memory: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub disk: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub workdir: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mounts: Vec<String>,
     /// Make every shared directory read-only.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hide: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub protect: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub env: std::collections::BTreeMap<String, String>,
     /// Such as `30m` or `never`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub idle_timeout: Option<String>,
+    /// The image has the command `boxvm-screen`, so the web UI can show its screen.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub screen: bool,
+    /// A git repository to start with; see `clone.rs`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clone: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub depth: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub clone_dir: Option<String>,
     /// MCP plugins. Only from a template, never from a project.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub mcp: Vec<String>,
     pub network: NetConfig,
 }
 
-#[derive(Deserialize, Debug, Default)]
+#[derive(Serialize, Deserialize, Debug, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct NetConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<Action>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub allow: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub deny: Vec<String>,
 }
 
@@ -66,8 +96,12 @@ impl FileConfig {
             (&mut self.network.allow, top.network.allow), (&mut self.network.deny, top.network.deny)] {
             add(a, b);
         }
+        if top.clone.is_some() {
+            (self.clone, self.branch, self.depth, self.clone_dir) = (top.clone, top.branch, top.depth, top.clone_dir);
+        }
         self.cpus = top.cpus.or(self.cpus);
         self.read_only |= top.read_only;
+        self.screen |= top.screen;
         self.env.extend(top.env);
         self.network.default = top.network.default.or(self.network.default);
         self
@@ -92,6 +126,47 @@ pub struct Port {
     pub guest: u16,
 }
 
+/// The settings of a sandbox as a `boxvm.toml` that makes another one like it.
+pub fn export(s: &Sandbox, with_env: bool) -> Result<String> {
+    let text = |p: PathBuf| p.into_os_string().into_string().map_err(|_| anyhow::anyhow!("a shared path is not UTF-8"));
+    let inside = |pick: fn(&Mount) -> &Vec<PathBuf>| s.mounts.iter().flat_map(|m| pick(m).iter().map(|p| text(m.source.join(p)))).collect::<Result<Vec<_>>>();
+    let size = |m: u64| if m.is_multiple_of(1024) { format!("{}G", m / 1024) } else { format!("{m}M") };
+    let own = s.own_env.as_deref().unwrap_or_default();
+    let repo = s.clone.as_ref();
+    let f = FileConfig {
+        image: Some(s.image.clone()),
+        cpus: Some(s.cpus),
+        memory: Some(size(s.memory_mib)),
+        disk: Some(size(s.disk_mib)),
+        user: s.user.clone(),
+        workdir: s.workdir.clone(),
+        mounts: s.mounts.iter().map(|m| Ok(format!("{}:{}{}", text(m.source.clone())?, m.target, if m.read_only { ":ro" } else { "" }))).collect::<Result<_>>()?,
+        hide: inside(|m| &m.hide)?,
+        protect: inside(|m| &m.protect)?,
+        ports: s.ports.iter().map(|p| format!("{}:{}:{}", if p.bind.is_ipv6() { format!("[{}]", p.bind) } else { p.bind.to_string() }, p.host, p.guest)).collect(),
+        env: s.env.iter().filter(|(k, _)| with_env && own.contains(k)).cloned().collect(),
+        idle_timeout: Some(show_idle(s.idle())),
+        screen: s.screen,
+        clone: repo.map(|r| r.url.clone()),
+        branch: repo.and_then(|r| r.branch.clone()),
+        depth: repo.and_then(|r| r.depth),
+        clone_dir: repo.map(|r| r.dir.clone()),
+        network: NetConfig { default: Some(s.network.default), allow: s.network.allow.clone(), deny: s.network.deny.clone() },
+        ..Default::default()
+    };
+    let mut head = format!("# Settings of the sandbox {}. Use them with: boxvm create NAME -c FILE\n", s.name);
+    if s.own_env.is_none() {
+        head += "# Variables set with -e are missing, because an older boxvm made this sandbox.\n";
+    } else if !with_env && !own.is_empty() {
+        head += &format!("# Left out, because their values may be secret: {}. Set them with -e.\n", own.join(", ").escape_debug());
+    }
+    if !s.mcp.is_empty() {
+        // A settings file cannot turn them on, because it may come from somebody else.
+        head += &format!("# MCP plugins are not set here. Add them with:{}\n", s.mcp.iter().map(|m| format!(" --mcp {m}")).collect::<String>());
+    }
+    Ok(format!("{head}\n{}", toml::to_string_pretty(&f)?))
+}
+
 /// A fully resolved sandbox, stored as `sandbox.json`.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Sandbox {
@@ -111,6 +186,13 @@ pub struct Sandbox {
     /// Stop after this long without activity; 0 is never.
     #[serde(default)]
     pub idle_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub screen: bool,
+    /// Names of the variables in `env` that are not from the image.
+    #[serde(default)]
+    pub own_env: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clone: Option<crate::clone::Repo>,
     /// MCP plugins it may use; see `gateway.rs`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp: Vec<String>,

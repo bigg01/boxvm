@@ -61,6 +61,16 @@ export interface CreateOptions {
   workdir?: string;
   /** Stop after this long without activity, such as `2h` or `never`. Default: `15m`. It starts again when used. */
   idleTimeout?: string;
+  /** Start with a git repository in `/work`: `owner/repo` on GitHub or `https://…`. Allows its host. */
+  clone?: string;
+  /** Branch or tag to clone. */
+  branch?: string;
+  /** Clone only the last commits. */
+  depth?: number;
+  /** Clone to this path instead. */
+  cloneDir?: string;
+  /** Text of a `boxvm.toml`, for example from `sandbox.export()`. Other options are added to it or win. */
+  config?: string;
 }
 
 export interface RunOptions {
@@ -190,8 +200,8 @@ export class Boxvm {
   /** Create and start a sandbox. With `await using`, it deletes itself. */
   async create(options: CreateOptions = {}): Promise<Sandbox> {
     const name = options.name ?? `sdk-${randomBytes(6).toString('hex')}`;
-    const { idleTimeout: idle_timeout, ...rest } = options;
-    await this.request('POST', '/sandboxes', { ...rest, idle_timeout, name });
+    const { idleTimeout: idle_timeout, cloneDir: clone_dir, ...rest } = options;
+    await this.request('POST', '/sandboxes', { ...rest, idle_timeout, clone_dir, name });
     return new Sandbox(this, name);
   }
 
@@ -256,6 +266,11 @@ export class Sandbox {
   /** Recent connection attempts, oldest first. */
   async networkLog(): Promise<NetworkLogEntry[]> {
     return JSON.parse((await this.call('GET', '/net/log')).toString());
+  }
+
+  /** The settings as a `boxvm.toml`, for `create({ config })`. Has no values of variables. */
+  async export(): Promise<string> {
+    return JSON.parse((await this.call('GET', '/export')).toString()).config;
   }
 
   async start(): Promise<void> {

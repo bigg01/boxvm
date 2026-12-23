@@ -42,6 +42,7 @@ pub const PRESETS: &[(&str, &[&str])] = &[
     ("@aws", &["*.amazonaws.com", "*.api.aws", "*.aws.amazon.com", "*.awsapps.com", "public.ecr.aws"]),
     ("@azure", &["*.azure.com", "*.azure.net", "*.windows.net", "login.microsoftonline.com", "graph.microsoft.com", "aka.ms", "*.azurecr.io", "*.azmk8s.io", "mcr.microsoft.com", "*.data.mcr.microsoft.com"]),
     ("@gcp", &["*.googleapis.com", "accounts.google.com", "dl.google.com", "gcr.io", "*.gcr.io", "*.pkg.dev", "*.gke.goog", "*.cloudproxy.app"]),
+    ("@hetzner", &["api.hetzner.cloud", "api.hetzner.com", "*.your-objectstorage.com", "*.your-storagebox.de"]),
 ];
 
 #[derive(Debug, Clone, PartialEq)]

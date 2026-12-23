@@ -8,13 +8,45 @@ for _f in /usr/share/doc/fzf/examples/{key-bindings,completion}.bash; do [ -r $_
 _state=$HOME/.config/boxvm-cloud
 : "${CLOUD_PROD:=(^|[^a-z])(prod|prd|production|live)([^a-z]|$)}" # what counts as production
 
-alias k=kubectl tf=tofu terraform=tofu ls='ls --color=auto' ll='ls -lh' grep='grep --color=auto'
+alias e=fresh k=kubectl tf=tofu terraform=tofu ls='ls --color=auto' ll='ls -lh' grep='grep --color=auto'
+
+# ---- Tab ----
+
+for _f in 'set show-all-if-ambiguous on' 'set completion-ignore-case on' 'set colored-stats on' 'set colored-completion-prefix on' 'set menu-complete-display-prefix on' '"\e[Z": menu-complete'; do bind "$_f"; done
 complete -o default -F __start_kubectl k
+complete -o default -C tofu tofu tf terraform
+_words() { ((COMP_CWORD == 1)) && COMPREPLY=($(compgen -W "$1" -- "$2")); }
+_cloud_tab() {
+  local n; _words 'login whoami use region k8s ls cost tools tip help' "$2"
+  ((COMP_CWORD == 2)) || return 0
+  case $3 in use | region | k8s) ;; *) return 0 ;; esac
+  # Names may contain spaces. They are compared here, never run.
+  while IFS= read -r n; do
+    [[ -n $n && ${n,,} == "${2,,}"* ]] && COMPREPLY+=("$(printf %q "$n")")
+  done < <(command cloud names "$3" 2>/dev/null)
+}
+complete -F _cloud_tab cloud
 case $BOXVM_CLOUD in
-  aws) complete -C aws_completer aws; _tint=208 _logo=$'\e[1;38;5;208maws\e[0m' ;;
-  azure) _tint=39 _logo=$'\e[1;38;5;39mazure\e[0m' ;;
+  aws) complete -C aws_completer aws
+    _tint=208 _logo=$'\e[1;38;5;208maws\e[0m' ;;
+  azure)
+    _bicep_tab() { _words 'build build-params console decompile decompile-params deploy doc format generate-params lint local-deploy publish publish-extension restore snapshot teardown test what-if' "$2"; }
+    complete -o default -F _bicep_tab bicep
+    _tint=39 _logo=$'\e[1;38;5;39mazure\e[0m' ;;
   gcp) _tint=69 _logo=$'\e[1;38;5;69mg\e[38;5;203mc\e[38;5;221mp\e[0m'
-    [ -r ~/google-cloud-sdk/completion.bash.inc ] && . ~/google-cloud-sdk/completion.bash.inc ;;
+    # The real one comes with the CLI, which may be installed while this shell is open.
+    _gcloud_tab() {
+      if [ -e ~/google-cloud-sdk/.ready ]; then
+        complete -r gcloud gsutil bq; . ~/google-cloud-sdk/completion.bash.inc; return 124 # try again with it
+      fi
+      case $1 in
+        gcloud) _words 'artifacts asset auth bigquery builds components compute config container dns functions iam info init kms logging monitoring organizations projects pubsub redis run secrets services sql storage' "$2" ;;
+        bq) _words 'cp extract head help load ls mk query rm show update' "$2" ;;
+        gsutil) _words 'cat cp du help ls mb mv rb rm rsync stat' "$2" ;;
+      esac
+    }
+    complete -o default -F _gcloud_tab gcloud gsutil bq ;;
+  hetzner) _tint=161 _logo=$'\e[1;38;5;161mhetzner\e[0m' ;;
 esac
 
 # ---- Where am I? ----
@@ -49,6 +81,10 @@ _where() { # sets _who, _place and _time
       _who=${CLOUDSDK_CORE_PROJECT:-$(_ini "$f/configurations/config_$p" core project)}
       [ -z "$_who" ] && _who=$(_ini "$f/configurations/config_$p" core account)
       _place=$(_ini "$f/configurations/config_$p" compute region) ;;
+    hetzner)
+      if [ -n "$HCLOUD_TOKEN" ]; then _who='token from env'
+      else _who=${HCLOUD_CONTEXT:-$(sed -nE '/^\[/q; s/^active_context *= *.(.*).$/\1/p' "${HCLOUD_CONFIG:-$HOME/.config/hcloud/cli.toml}" 2>/dev/null)}; fi
+      [ -r "$_state/location" ] && _place=$(<"$_state/location") ;;
   esac
   _kube=$(awk '/^current-context:/ {print $2; exit}' "${KUBECONFIG:-$HOME/.kube/config}" 2>/dev/null)
   _kube=${_kube//\"/}; [[ $_kube == arn:*/* || $_kube == gke_* ]] && _kube=${_kube##*[/_]}
@@ -102,7 +138,7 @@ _belt() {
   for a in "${@:2}"; do
     case $a in
       --help | help | --dry-run* | --dryrun) what=''; break ;;
-      delete* | destroy | -destroy | --delete | terminate* | remove* | purge* | rm | rb | uninstall | drain | deallocate | stop* | deregister* | revoke* | reset*) what=$a ;;
+      delete* | destroy | -destroy | --delete | terminate* | remove* | purge* | rm | rb | uninstall | drain | deallocate | stop* | poweroff | shutdown | rebuild | deregister* | revoke* | reset*) what=$a ;;
     esac
   done
   if [ -n "$what" ] && [ -t 0 ] && [ -t 1 ]; then
@@ -117,13 +153,21 @@ _belt() {
   fi
   command "$@"
 }
-for _f in aws az gcloud gsutil kubectl helm tofu eksctl; do type -P $_f >/dev/null && eval "$_f() { _belt $_f \"\$@\"; }"; done
+for _f in aws az gcloud gsutil hcloud kubectl helm tofu eksctl; do type -P $_f >/dev/null && eval "$_f() { _belt $_f \"\$@\"; }"; done
 unset _f
+if [ "$BOXVM_CLOUD" = hetzner ]; then
+  # Creates where `cloud region` says, unless the command names a place itself.
+  hcloud() {
+    local l=; [ -r "$_state/location" ] && l=$(<"$_state/location")
+    case "$1 $2" in 'server create' | 'volume create' | 'load-balancer create' | 'primary-ip create') ;; *) l= ;; esac
+    case " $*" in *' --location'* | *' --server'* | *' --network-zone'* | *' --assignee-id'* | *' --help'* | *' -h'*) l= ;; esac
+    _belt hcloud "$@" ${l:+"--location=$l"}
+  }
+fi
 
 # `cloud use` and `cloud region` choose for this shell and for new ones.
 _choice() { [ -r "$_state/profile" ] && export AWS_PROFILE="$(<"$_state/profile")"; return 0; }
 cloud() { command cloud "$@"; local r=$?; [[ $1 == use || $1 == login ]] && _choice; return $r; }
-complete -W 'login whoami use region k8s ls cost tools tip help' cloud
 [ "$BOXVM_CLOUD" = aws ] && [ -z "$AWS_PROFILE" ] && _choice
 
 [ -z "$TMUX" ] && [ -z "$_greeted" ] && command cloud hello

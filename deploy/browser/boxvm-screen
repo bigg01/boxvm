@@ -1,0 +1,18 @@
+#!/bin/bash
+# Connects its input and output to the screen of this sandbox (VNC), and starts the
+# screen first if needed. The web UI runs it through `boxvm exec`, so no port is open.
+# With --start it only does the second part.
+dir=$HOME/.screen; mkdir -p -m 700 "$dir"; sock=$dir/vnc
+exec 9> "$dir/lock"; flock 9
+if ! pgrep -u "$(id -u)" -x Xtigervnc >/dev/null; then
+  rm -f "$sock" /tmp/.X1-lock /tmp/.X11-unix/X1 ~/.config/chromium/Singleton*
+  setsid Xtigervnc :1 -geometry 1280x800 -depth 24 -rfbport -1 -rfbunixpath "$sock" -rfbunixmode 0600 -SecurityTypes None \
+    -AlwaysShared -AcceptSetDesktopSize -nolisten tcp </dev/null >"$dir/log" 2>&1 9>&- &
+  for _ in $(seq 100); do [ -S "$sock" ] && break; sleep .1; done
+  [ -S "$sock" ] || { tail -n 3 "$dir/log" >&2; exit 1; }
+  setsid openbox </dev/null >/dev/null 2>&1 9>&- &
+  # Whoever closes the last window gets a new one.
+  setsid bash -c 'while pgrep -x Xtigervnc >/dev/null; do chromium --start-maximized --no-first-run --disable-background-networking --disable-component-update --disable-domain-reliability --disable-sync --disable-features=AutofillServerCommunication --disable-dev-shm-usage --hide-crash-restore-bubble; sleep 1; done' </dev/null >"$dir/chromium.log" 2>&1 9>&- &
+fi
+flock -u 9; exec 9>&-
+[ "$1" = --start ] || exec socat -t1 STDIO "UNIX-CONNECT:$sock"

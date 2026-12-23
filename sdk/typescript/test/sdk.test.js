@@ -50,6 +50,19 @@ test('network rules', async () => {
   await assert.rejects(boxvm.get(s.name), BoxvmError);
 });
 
+test('clone and export', async () => {
+  const s = await boxvm.create({ image: 'docker.io/alpine/git:latest', memory: '256M', clone: 'octocat/Hello-World', branch: 'test', depth: 1, cloneDir: '/src' });
+  let again;
+  try {
+    assert.equal((await s.run('pwd; git branch --show-current')).stdout, '/src\ntest\n');
+    again = await boxvm.create({ config: await s.export(), allow: ['example.com'] });
+    assert.equal((await again.run('pwd; git branch --show-current')).stdout, '/src\ntest\n');
+  } finally {
+    await s.delete();
+    await again?.delete();
+  }
+});
+
 test('errors', async () => {
   await assert.rejects(boxvm.create({ image, allow: ['@nope'] }), /unknown preset/);
   await assert.rejects(Boxvm.connect({ binary: 'does-not-exist' }), /installed/);

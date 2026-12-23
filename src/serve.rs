@@ -5,7 +5,7 @@
 use crate::ops::{CreateReq, Exec, Ops};
 use crate::place::Place;
 use anyhow::{Context, Result};
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
@@ -89,6 +89,7 @@ pub fn main(ops: Ops, listen: std::net::SocketAddr, until_stdin_closes: bool) ->
             .route("/sandboxes/{name}/stats", get(stats))
             .route("/stats", get(all_stats))
             .route("/sandboxes/{name}/net/log", get(net_log))
+            .route("/sandboxes/{name}/export", get(export))
             .route("/sandboxes/{name}/exec", post(exec))
             .route("/sandboxes/{name}/files", get(read_file).put(write_file))
             .route("/info", get(info))
@@ -102,12 +103,14 @@ pub fn main(ops: Ops, listen: std::net::SocketAddr, until_stdin_closes: bool) ->
         let router = Router::new()
             .nest("/api", api)
             .route("/ws/{name}", get(terminal)) // authenticates with its first message
+            .route("/screen/{name}", get(screen)) // the same
             .route("/healthz", get(|| async { "ok" }))
             .route("/", file("text/html; charset=utf-8", include_str!("../web/index.html")))
             .route("/app.js", file("text/javascript", include_str!("../web/app.js")))
             .route("/style.css", file("text/css", include_str!("../web/style.css")))
             .route("/logo.svg", file("image/svg+xml", include_str!("../assets/logo.svg")))
             .route("/xterm.js", file("text/javascript", include_str!("../web/vendor/xterm.js")))
+            .route("/novnc.js", file("text/javascript", include_str!("../web/vendor/novnc.js")))
             .route("/addon-fit.js", file("text/javascript", include_str!("../web/vendor/addon-fit.js")))
             .route("/xterm.css", file("text/css", include_str!("../web/vendor/xterm.css")))
             .layer(middleware::map_response(harden))
@@ -285,8 +288,16 @@ async fn stats(O(ops): O, Path(n): Path<String>) -> R<Value> {
 async fn all_stats(O(ops): O) -> R<Value> {
     Ok(Json(ops.stats(None).await?))
 }
-async fn net_log(O(ops): O, Path(n): Path<String>) -> R<Vec<Value>> {
-    Ok(Json(ops.net_log(&n).await?))
+#[derive(Deserialize)]
+struct LogQuery {
+    #[serde(default)]
+    all: bool,
+}
+async fn net_log(O(ops): O, Path(n): Path<String>, Query(q): Query<LogQuery>) -> R<Vec<Value>> {
+    Ok(Json(ops.net_log(&n, q.all).await?))
+}
+async fn export(O(ops): O, Path(n): Path<String>) -> R<Value> {
+    Ok(Json(json!({"config": ops.export(&n).await?})))
 }
 
 #[derive(Deserialize)]
@@ -326,19 +337,78 @@ struct WsQuery {
 }
 async fn terminal(State(a): S, Path(name): Path<String>, Query(q): Query<WsQuery>, ws: WebSocketUpgrade) -> Response {
     ws.on_upgrade(move |mut s| async move {
-        let first = tokio::time::timeout(Duration::from_secs(10), s.recv()).await;
-        let ok = matches!(&first, Ok(Some(Ok(Message::Text(t)))) if same(t, &a.token));
-        let r = if ok {
-            match choose(&a, q.host.as_deref()) {
-                Ok(ops) => shell(&ops, &name, &mut s).await,
-                Err(e) => Err(e),
-            }
-        } else { Err(anyhow::anyhow!("wrong or missing token")) };
+        let r = match admit(&a, &q, &mut s).await {
+            Ok(ops) => shell(&ops, &name, &mut s).await,
+            Err(e) => Err(e),
+        };
         if let Err(e) = r {
             let _ = s.send(Message::Text(format!("{e:#}").into())).await;
         }
         let _ = s.send(Message::Close(None)).await;
     })
+}
+
+/// The first message has to be the token.
+async fn admit(a: &App, q: &WsQuery, s: &mut WebSocket) -> Result<Ops> {
+    let first = tokio::time::timeout(Duration::from_secs(10), s.recv()).await;
+    anyhow::ensure!(matches!(&first, Ok(Some(Ok(Message::Text(t)))) if same(t, &a.token)), "wrong or missing token");
+    choose(a, q.host.as_deref())
+}
+
+/// VNC over the connection. Errors come as the reason for closing it, because
+/// the viewer takes every message for a part of the protocol.
+async fn screen(State(a): S, Path(name): Path<String>, Query(q): Query<WsQuery>, ws: WebSocketUpgrade) -> Response {
+    ws.on_upgrade(move |mut s| async move {
+        let r = match admit(&a, &q, &mut s).await {
+            Ok(ops) => vnc(&ops, &name, &mut s).await,
+            Err(e) => Err(e),
+        };
+        let mut reason = r.err().map(|e| format!("{e:#}")).unwrap_or_default();
+        while reason.len() > 120 {
+            reason.pop();
+        }
+        let _ = s.send(Message::Close(Some(CloseFrame { code: 1000, reason: reason.into() }))).await;
+    })
+}
+
+async fn vnc(ops: &Ops, name: &str, s: &mut WebSocket) -> Result<()> {
+    crate::config::valid_name(name)?;
+    let c = ops.command(&["exec", name, "--", "boxvm-screen"].map(String::from))?;
+    let pipe = std::process::Stdio::piped;
+    let mut child = tokio::process::Command::from(c).stdin(pipe()).stdout(pipe()).stderr(pipe()).kill_on_drop(true).spawn()?;
+    let (mut input, mut out, err) = (child.stdin.take().unwrap(), child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    // Reading must go on while a write waits, or both sides could wait for each other.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<axum::body::Bytes>();
+    tokio::spawn(async move {
+        while let Some(b) = rx.recv().await {
+            if input.write_all(&b).await.is_err() || input.flush().await.is_err() {
+                break;
+            }
+        }
+    });
+    let errors = tokio::spawn(async move {
+        let mut t = vec![];
+        let _ = err.take(4096).read_to_end(&mut t).await;
+        String::from_utf8_lossy(&t).trim().to_string()
+    });
+    let mut buf = vec![0; 64 << 10];
+    loop {
+        tokio::select! {
+            n = out.read(&mut buf) => match n {
+                Ok(n @ 1..) => s.send(Message::Binary(buf[..n].to_vec().into())).await?,
+                _ => break,
+            },
+            m = s.recv() => match m {
+                Some(Ok(Message::Binary(b))) => _ = tx.send(b),
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return Ok(()),
+                _ => {}
+            },
+        }
+    }
+    if !child.wait().await?.success() {
+        anyhow::bail!("{}", errors.await?);
+    }
+    Ok(())
 }
 
 /// Text frames from the browser are "rows,cols"; binary frames are keystrokes.

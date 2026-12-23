@@ -1,6 +1,7 @@
 mod agent;
 mod claude;
 mod client;
+mod clone;
 mod code;
 mod config;
 mod daemon;
@@ -56,11 +57,19 @@ enum Cmd {
         #[arg(last = true)]
         command: Vec<String>,
     },
-    /// Create a sandbox without starting it
+    /// Create a sandbox. Starts it only for --clone
     Create {
         name: String,
         #[command(flatten)]
         opts: Create,
+    },
+    /// Print the settings of a sandbox as a boxvm.toml, to create another one like it with -c
+    #[command(name = "export")]
+    Settings {
+        name: String,
+        /// Include the values of variables set with -e, which may be secret
+        #[arg(long)]
+        with_env: bool,
     },
     /// Run a command in a sandbox, starting it if needed
     Exec {
@@ -103,7 +112,13 @@ enum Cmd {
     /// Start a sandbox
     Start { name: String },
     /// Shut a sandbox down, keeping its disk
-    Stop { name: String },
+    Stop {
+        #[arg(required_unless_present = "all")]
+        names: Vec<String>,
+        /// All that are running
+        #[arg(long, conflicts_with = "names")]
+        all: bool,
+    },
     /// Show or change after how long without activity a sandbox stops. Applies at once
     Idle {
         name: String,
@@ -124,11 +139,17 @@ enum Cmd {
     },
     /// Delete sandboxes and their disks
     Rm {
-        #[arg(required = true)]
+        #[arg(required_unless_present = "all")]
         names: Vec<String>,
         /// Stop them first if they are running
         #[arg(short, long)]
         force: bool,
+        /// All sandboxes, also running ones. Asks first
+        #[arg(long, conflicts_with = "names")]
+        all: bool,
+        /// Do not ask
+        #[arg(short, long, requires = "all")]
+        yes: bool,
     },
     /// List sandboxes
     Ls {
@@ -339,7 +360,7 @@ enum ProfileCmd {
 
 #[derive(Args, Default, PartialEq)]
 struct Create {
-    /// Config file [default: ./boxvm.toml if present]
+    /// Settings file, or - to read it from the input [default: ./boxvm.toml if present]
     #[arg(short, long)]
     config: Option<PathBuf>,
     /// Ignore ./boxvm.toml
@@ -393,6 +414,18 @@ struct Create {
     /// Stop after this long without activity, e.g. 30m or 2h, or `never` [default: 15m]
     #[arg(long, value_name = "TIME")]
     idle_timeout: Option<String>,
+    /// Start with a git repository: https://HOST/PATH, or OWNER/REPO on GitHub. Allows its host
+    #[arg(long, value_name = "REPOSITORY")]
+    clone: Option<String>,
+    /// Branch or tag to clone [default: that of the repository]
+    #[arg(long)]
+    branch: Option<String>,
+    /// Clone only the last N commits
+    #[arg(long, value_name = "N")]
+    depth: Option<u32>,
+    /// Where to clone to [default: /work/REPOSITORY]
+    #[arg(long, value_name = "PATH")]
+    clone_dir: Option<String>,
     /// Let it use the allowed tools of this MCP plugin; see `boxvm mcps`
     #[arg(long, value_name = "PLUGIN")]
     mcp: Vec<String>,
@@ -466,7 +499,7 @@ fn real_main() -> Result<i32> {
         Cmd::Serve { listen, until_stdin_closes } => serve::main(ops::Ops { cluster: be.0 }, listen, until_stdin_closes)?,
         Cmd::Mcp { allow_mount, allow, sandbox } => mcp::main(ops::Ops { cluster: be.0 }, mcp::Limits::new(allow_mount, allow, sandbox)?)?,
         Cmd::Create { name, opts } => {
-            be.create(&name, opts, false)?;
+            defer_signals(|| be.create(&name, opts, false))?;
             println!("{name}");
         }
         Cmd::Run { opts, name, command } => {
@@ -497,10 +530,24 @@ fn real_main() -> Result<i32> {
         Cmd::Code { name, editor, opts } => return code::main(&be, name, editor, opts),
         Cmd::Ssh { host } => return code::proxy(&be, &host),
         Cmd::Start { name } => be.start(&name)?,
-        Cmd::Stop { name } => be.stop(&name)?,
+        Cmd::Stop { names, all } => {
+            let names = if all { sandboxes(&be)?.into_iter().filter(|(_, st)| *st != "stopped").map(|(s, _)| s.name).collect() } else { names };
+            each(&names, |n| be.stop(n))?;
+        }
         Cmd::Idle { name, time } => idle(&be, &name, time)?,
         Cmd::Resize { name, cpus, memory, restart } => resize(&be, &name, cpus, memory, restart)?,
-        Cmd::Rm { names, force } => {
+        Cmd::Rm { all: true, yes, .. } => {
+            let names: Vec<_> = sandboxes(&be)?.into_iter().map(|(s, _)| s.name).collect();
+            if names.is_empty() {
+                return Ok(0);
+            }
+            if !yes {
+                eprintln!("{}", names.join("\n"));
+                ask(&format!("Delete these {} sandboxes{} and everything on their disks?", names.len(), be.0.as_ref().map(|p| format!(" of{}", p.flag())).unwrap_or_default()))?;
+            }
+            each(&names, |n| be.remove(n))?;
+        }
+        Cmd::Rm { names, force, .. } => {
             for n in names {
                 if !force && be.is_running(&n)? {
                     bail!("sandbox {n} is running; stop it or use --force");
@@ -511,6 +558,7 @@ fn real_main() -> Result<i32> {
         Cmd::Ls { json } => ls(&be, json)?,
         Cmd::Stats { names, json } => stats(&be, names, json)?,
         Cmd::Inspect { name } => println!("{}", serde_json::to_string_pretty(&be.load(&name)?)?),
+        Cmd::Settings { name, with_env } => print!("{}", config::export(&be.load(&name)?, with_env)?),
         Cmd::Net { name, cmd } => return net(&be, &name, cmd),
         Cmd::Mcps { name, tools, cmd } => mcps(&be, name, tools, cmd)?,
         Cmd::Cp { source, target } => return cp(&be, &source, &target),
@@ -540,6 +588,15 @@ struct ExecArgs {
     user: Option<String>,
     workdir: Option<String>,
     env: Vec<(String, String)>,
+}
+
+/// Goes on after a failure, and then fails with all of them.
+fn each(names: &[String], f: impl Fn(&str) -> Result<()>) -> Result<()> {
+    let failed: Vec<_> = names.iter().filter_map(|n| f(n).err().map(|e| format!("{n}: {e:#}"))).collect();
+    if !failed.is_empty() {
+        bail!("{}", failed.join("\n"));
+    }
+    Ok(())
 }
 
 fn ask(question: &str) -> Result<()> {
@@ -620,9 +677,14 @@ impl Backend {
         let mut sb = define(name, o, None, self.0.is_some())?;
         sb.settle_idle(ephemeral)?;
         match &self.0 {
-            Some(k) => k.create(&sb, ephemeral, pull),
-            None => create_local(&mut sb, pull),
+            Some(k) => k.create(&sb, ephemeral, pull)?,
+            None => create_local(&mut sb, pull)?,
         }
+        if let Some(Err(e)) = sb.clone.as_ref().map(|r| r.fetch(self, name)) {
+            let _ = self.remove(name);
+            return Err(e);
+        }
+        Ok(())
     }
     fn load(&self, name: &str) -> Result<Sandbox> {
         match &self.0 {
@@ -756,9 +818,12 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
     config::valid_name(name)?;
     let cwd = std::env::current_dir()?;
     let default = cwd.join("boxvm.toml");
-    let path = o.config.or_else(|| (!o.no_config && default.exists()).then_some(default));
+    let path = o.config.clone().or_else(|| (!o.no_config && default.exists()).then_some(default));
     let (mut file, base) = match (given, &path) {
         (Some(g), _) => g,
+        (None, Some(p)) if p == Path::new("-") => {
+            (toml::from_str(&std::io::read_to_string(std::io::stdin())?).context("in the settings")?, cwd.clone())
+        }
         (None, Some(p)) => {
             let text = fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
             let f: config::FileConfig = toml::from_str(&text).with_context(|| format!("in {}", p.display()))?;
@@ -783,6 +848,8 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
         everywhere = (std::mem::take(&mut p.hide), std::mem::take(&mut p.protect));
         file = p.with(file);
     }
+
+    let repo = clone::Repo::new(&o, &file)?;
 
     let mut mounts: Vec<Mount> = vec![];
     for (list, base) in [(&file.mounts, &base), (&o.mounts, &cwd)] {
@@ -831,6 +898,7 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
     }
 
     let mut network = file.network.policy();
+    network.allow.extend(repo.as_ref().map(|r| r.rule.clone()));
     network.allow.extend(o.allow);
     network.deny.extend(o.deny);
     network.default = o.net.unwrap_or(network.default);
@@ -849,7 +917,8 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
 
     let mut env: Vec<(String, String)> = file.env.into_iter().collect();
     env.extend(parse_env(&o.env)?);
-    let workdir = o.workdir.or(file.workdir).or_else(|| mounts.first().map(|m| m.target.clone()));
+    let own_env = Some(env.iter().map(|(k, _)| k.clone()).collect());
+    let workdir = o.workdir.or(repo.as_ref().map(|r| r.dir.clone())).or(file.workdir).or_else(|| mounts.first().map(|m| m.target.clone()));
     Ok(Sandbox {
         name: name.into(),
         share_uid: None,
@@ -863,6 +932,9 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
         mounts,
         ports,
         idle_secs: o.idle_timeout.or(file.idle_timeout).map(|t| config::parse_idle(&t)).transpose()?,
+        screen: file.screen,
+        own_env,
+        clone: repo,
         mcp,
         network,
     })
@@ -955,7 +1027,7 @@ fn ls(be: &Backend, json: bool) -> Result<()> {
         // No environment variables here: they may hold secrets.
         let v: Vec<_> = all.iter().map(|(s, st)| serde_json::json!({
             "name": s.name, "status": st, "image": s.image, "cpus": s.cpus, "memory_mib": s.memory_mib, "disk_mib": s.disk_mib,
-            "mounts": s.mounts, "ports": s.ports, "network": s.network, "idle_timeout": config::show_idle(s.idle()),
+            "mounts": s.mounts, "ports": s.ports, "network": s.network, "idle_timeout": config::show_idle(s.idle()), "screen": s.screen,
         })).collect();
         println!("{}", serde_json::to_string(&v)?);
         return Ok(());

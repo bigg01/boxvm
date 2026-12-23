@@ -11,7 +11,7 @@ you which one you have. The same commands work as `kubectl boxvm` on a
 | Command | What it does |
 |---|---|
 | `run [OPTIONS] [-- COMMAND]` | Create a sandbox, run a command or a shell in it, then delete it. `--name NAME` keeps it |
-| `create [OPTIONS] NAME` | Define a sandbox without starting it |
+| `create [OPTIONS] NAME` | Define a sandbox without starting it; with `--clone`, it starts |
 | `exec NAME -- COMMAND` | Run a command; starts the sandbox if needed. Options: `-u USER`, `-w DIRECTORY`, `-e NAME=VALUE` |
 | `shell NAME` | Open a shell; starts the sandbox if needed |
 | `claude [OPTIONS] [-- ARGUMENTS]` | Run [Claude Code](profiles.md#claude-code) on the current directory |
@@ -22,10 +22,11 @@ you which one you have. The same commands work as `kubectl boxvm` on a
 | Command | What it does |
 |---|---|
 | `ls [--json]` | List sandboxes |
-| `start NAME`, `stop NAME` | Start it, or shut it down and keep its disk |
-| `rm [-f] NAME...` | Delete sandboxes and their disks. `-f` also deletes running ones |
+| `start NAME`, `stop NAME...` | Start it, or shut it down and keep its disk. `stop --all` stops all that are running |
+| `rm [-f] NAME...` | Delete sandboxes and their disks. `-f` also deletes running ones. `rm --all` lists all of them and asks first; `-y` skips the question |
 | `cp SOURCE TARGET` | Copy into the directory `TARGET`. One side is `NAME:/path` |
 | `inspect NAME` | Print the full definition as JSON |
+| `export [--with-env] NAME` | Print the settings as a [`boxvm.toml`](tasks.md#create-the-same-sandbox-again) |
 | `resize NAME [--cpus N] [--memory SIZE] [--restart]` | [Change CPUs and memory](manage.md#change-a-sandbox) for the next start |
 | `idle NAME [TIME]` | Show or set the [idle timeout](config.md#stop-when-idle) |
 | `stats [NAME...] [--json]` | [CPU, memory, disk and network](manage.md#what-they-use) that running sandboxes use |
@@ -73,7 +74,7 @@ you which one you have. The same commands work as `kubectl boxvm` on a
 | `-i`, `--image IMAGE` | Debian with git and curl | Any container image |
 | `--pull` | | Look for a newer image |
 | `--profile NAME`, `--template NAME` | | Start from a [profile](profiles.md) |
-| `-c`, `--config FILE` | `./boxvm.toml`, if it exists | [Settings file](config.md#boxvmtoml) |
+| `-c`, `--config FILE` | `./boxvm.toml`, if it exists | [Settings file](config.md#boxvmtoml), or `-` for the input |
 | `--no-config` | | Ignore `./boxvm.toml` |
 | `--cpus N` | 4, or fewer if your machine has fewer | |
 | `-m`, `--memory SIZE` | `2G` | At least `128M` |
@@ -89,6 +90,8 @@ you which one you have. The same commands work as `kubectl boxvm` on a
 | `-e`, `--env NAME[=VALUE]` | | Set a variable, or copy it from your shell |
 | `-u`, `--user USER` | The image's user | |
 | `-w`, `--workdir PATH` | The first shared directory | |
+| `--clone REPOSITORY` | | Start with a [git repository](tasks.md#start-with-a-git-repository) |
+| `--branch NAME`, `--depth N`, `--clone-dir PATH` | Its default branch, all commits, `/work/NAME` | Details for `--clone` |
 | `--idle-timeout TIME` | `15m` | Such as `90s`, `2h`, `1d` or `never` |
 
 You can repeat `-v`, `--hide`, `--protect`, `-a`, `--deny`, `-p` and `-e`.

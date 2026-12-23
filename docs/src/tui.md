@@ -7,6 +7,8 @@ $ boxvm tui
 It shows your sandboxes, their network rules and their connections as they
 happen. It also works over SSH, and with `--host` and `--k8s`.
 
+![Sandboxes on the left; the network rules and connections of the chosen one on the right](images/tui.png)
+
 | Key | |
 |---|---|
 | `enter` | Open a shell |

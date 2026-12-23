@@ -26,7 +26,7 @@
   </section>
 
   <section id="all" hidden>
-    <h2>Overview</h2>
+    <div class="row head"><h2>Overview</h2><button id="stop-all">Stop all</button><button id="delete-all" class="danger">Delete all</button></div>
     <p id="totals"></p>
     <div class="scroll"><table>
       <thead><tr><th>Sandbox</th><th>Status</th><th class="n">CPU</th><th class="n">Memory</th><th class="n">Disk</th><th class="n">Received</th><th class="n">Sent</th><th class="n">Uptime</th></tr></thead>
@@ -45,7 +45,14 @@
       </div>
     </header>
     <div class="panes">
-      <div id="terminal" class="pane"><p id="term-note"></p><div id="term"></div></div>
+      <div id="terminal" class="pane">
+        <div id="views" hidden>
+          <button data-view="screen">Browser</button><button data-view="term">Terminal</button>
+          <span></span>
+          <button id="screen-paste" title="Types the text of your clipboard into the sandbox">Paste</button><button id="screen-copy" title="Puts what was last copied in the sandbox on your clipboard" disabled>Copy</button>
+        </div>
+        <div id="stage"><p id="term-note"></p><div id="term"></div><div id="screen" hidden></div></div>
+      </div>
       <div id="network" class="pane">
         <div id="usage" hidden><h3>Usage in the last 10 minutes</h3></div>
         <h3>Network</h3>
@@ -58,10 +65,10 @@
           <input name="rule" list="presets" placeholder="example.com:443 or @pypi" aria-label="Rule" required autocomplete="off" spellcheck="false">
           <button>Add</button>
         </form>
-        <h3>Connections</h3>
+        <div class="row head"><h3>Connections</h3><button id="log-csv" title="Download all connections as a table">CSV</button><button id="log-json" title="Download all connections as JSON">JSON</button></div>
         <ol id="log"></ol>
         <div id="mounts"></div>
-        <h3>Settings</h3>
+        <div class="row head"><h3>Settings</h3><button id="export" title="Download a boxvm.toml, to create another sandbox like this one">Export</button></div>
         <form id="size">
           <label class="row">CPUs<input name="cpus" type="number" min="1" required></label>
           <label class="row">Memory<input name="memory" required pattern="\s*[0-9]+\s*[mMgG]([iI]?[bB])?\s*" title="Such as 512M or 4G" autocomplete="off" spellcheck="false"></label>
@@ -80,12 +87,18 @@
   <form method="dialog">
     <h2>New sandbox</h2>
     <label>Name<input name="name" required pattern="[a-z0-9][a-z0-9\-]{0,39}" placeholder="my-project" autocomplete="off"><small>Lowercase letters, digits and dashes</small></label>
+    <label>Settings file<input name="config" type="file" accept=".toml"><small>Exported from another sandbox, or a boxvm.toml. What you enter below is added or wins.</small></label>
     <label>Template<select name="profile" id="template"><option value="">None</option></select><small id="template-hint"></small></label>
     <label>Image<input name="image" placeholder="python:3.13" autocomplete="off" spellcheck="false"><small id="image-hint"></small></label>
     <div class="cols">
       <label>CPUs<input name="cpus" type="number" min="1" placeholder="4"></label>
       <label>Memory<input name="memory" placeholder="2G"></label>
       <label>Disk<input name="disk" placeholder="20G"></label>
+    </div>
+    <div class="cols wide">
+      <label>Git repository<input name="clone" placeholder="owner/repo or https://…" autocomplete="off" spellcheck="false"></label>
+      <label>Branch<input name="branch" placeholder="main" autocomplete="off" spellcheck="false"></label>
+      <small>Cloned into the sandbox at the start. Its host is allowed. The image needs git.</small>
     </div>
     <label>Allowed hosts<textarea name="allow" rows="2" placeholder="@pypi&#10;api.example.com:443" spellcheck="false"></textarea><small>One per line, added to those of the template. With none at all, there is no network.</small></label>
     <label>Stop when idle for<select name="idle_timeout"><option value="">Default</option><option>15m</option><option>1h</option><option>4h</option><option>1d</option><option>never</option></select><small>Without terminal input or output, running commands, or CPU use. The disk is kept. Default: 15m, unless the template or this server sets another.</small></label>
@@ -115,6 +128,16 @@
   <p id="connect-where"></p>
   <div id="snippets"></div>
   <div class="actions"><button id="connect-close">Close</button></div>
+</dialog>
+
+<dialog id="all-dialog">
+  <form method="dialog">
+    <h2 id="all-title"></h2>
+    <p id="all-text"></p>
+    <ul id="all-names"></ul>
+    <label id="all-word"><span>Type <b>delete</b> to confirm</span><input name="word" autocomplete="off" spellcheck="false"></label>
+    <div class="actions"><button type="button" id="all-cancel">Cancel</button><button id="all-go"></button></div>
+  </form>
 </dialog>
 
 <dialog id="login">
