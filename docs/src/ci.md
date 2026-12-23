@@ -1,125 +1,133 @@
 # CI/CD
 
-Run a build or test step in a sandbox when it executes code you do not fully trust,
-such as new dependencies or a contributor's pull request. The step then reaches only
-the hosts you allow, and does not see the runner's files, variables or tokens.
+Run build and test steps in sandboxes when they execute code you do not fully trust,
+such as new dependencies or someone's pull request. The sandboxes run on a
+[remote machine](remote.md) or a [Kubernetes cluster](kubernetes.md), not on the CI
+runner. The runner needs no KVM and no special rights, so any CI system works.
 
-A command's exit code becomes the exit code of `boxvm`, so a failing test fails the job.
-Exit code 125 means that boxvm itself failed.
+```mermaid
+flowchart LR
+  R[CI runner] -- "SSH or kubectl:<br>source in, results out" --> M
+  subgraph M[Your machine or cluster]
+    S[Sandbox per job]
+  end
+  S -- "only allowed hosts" --> N[(npm, PyPI, …)]
+```
 
-## What the runner needs
+## 1. Prepare a machine
 
-| Your runner | How |
-|---|---|
-| GitHub's hosted Linux runner | It has KVM. Use the workflow below |
-| Your own machine or VM with KVM | [Install](install.md) boxvm once for the runner's user |
-| No KVM | Run the sandboxes [on Kubernetes](#runners-without-kvm) or a [remote machine](remote.md) |
+Do this once, from your own computer:
 
-## GitHub Actions
+```console
+$ boxvm host add ci root@203.0.113.7
+$ ssh-keygen -t ed25519 -N '' -C ci -f ci-key
+$ ssh root@203.0.113.7 'cat >> ~boxvm/.ssh/authorized_keys' < ci-key.pub
+$ ssh-keyscan -t ed25519 203.0.113.7
+```
+
+`host add` as root creates the user `boxvm`, which has no root rights. The CI system
+gets a key for that user only. The last command prints the machine's host key; compare
+it with the machine before you trust it.
+
+Store two secrets in your CI system: the content of `ci-key`, and the line that
+`ssh-keyscan` printed. Then delete `ci-key` from your computer.
+
+## 2. Add the job
+
+The job creates a sandbox, sends the source, downloads the dependencies, cuts the
+network, tests, and fetches the result. This is a GitHub Actions workflow:
 
 ```yaml
 name: Test
-on: pull_request
+on: push
 
 permissions:
   contents: read
 
 jobs:
   test:
-    runs-on: ubuntu-26.04 # 24.04 cannot share directories
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      BOXVM_VERSION: 0.4.0
+      MACHINE: boxvm@203.0.113.7
     steps:
       - uses: actions/checkout@v7
-        with: { persist-credentials: false } # keeps the token out of .git/config
+        with: { persist-credentials: false }
 
-      - name: Install boxvm
-        env: { GH_TOKEN: "${{ github.token }}" }
+      - name: Set up SSH
+        env:
+          KEY: ${{ secrets.BOXVM_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.BOXVM_KNOWN_HOSTS }}
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends \
-            qemu-system-x86 qemu-utils virtiofsd bubblewrap podman uidmap e2fsprogs
-          sudo modprobe vhost_vsock || {
-            sudo apt-get install -qy "linux-modules-extra-$(uname -r)"
-            sudo modprobe vhost_vsock
-          }
-          sudo chmod 666 /dev/kvm /dev/vhost-vsock
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          cd "$RUNNER_TEMP"
-          gh release download "v$BOXVM_VERSION" -R bigg01/boxvm -p '*linux-x86_64.tar.gz' -p SHA256SUMS
-          sha256sum -c --ignore-missing SHA256SUMS
-          tar xzf boxvm-*-linux-x86_64.tar.gz
-          sudo install -m755 boxvm-*-linux-x86_64/boxvm /usr/local/bin/boxvm
+          install -d -m 700 ~/.ssh
+          (umask 077; echo "$KEY" > ~/.ssh/id_ed25519)
+          echo "$KNOWN_HOSTS" >> ~/.ssh/known_hosts
 
       - name: Test in a sandbox
+        shell: bash
         run: |
-          boxvm run --no-config -i node:24 -a @npm -v .:/src:ro -- \
-            sh -c 'cp -r /src /work && cd /work && npm ci && npm test'
+          set -euo pipefail
+          box() { ssh "$MACHINE" .local/bin/boxvm "$(printf '%q ' "$@")"; }
+          name=ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT
+          trap 'box rm -f "$name"' EXIT
+
+          box create "$name" --no-config -i node:24 -a @npm
+          git archive HEAD | box exec "$name" -- sh -c 'mkdir /work && tar -x -C /work'
+          box exec "$name" -w /work -- npm ci
+          box net "$name" remove @npm
+          box exec "$name" -w /work -- npm test
+
+          mkdir out
+          box exec "$name" -- tar -c -C /work dist | tar -x -C out
 ```
 
-The `chmod` and `sysctl` lines loosen the runner's protection. That is fine on a
-hosted runner, which is deleted after the job. Do not copy them to your own machine;
-follow [Install](install.md) there.
+A failing command in the sandbox fails the job with the same exit code. 125 means that
+boxvm itself failed, and 255 often that SSH could not connect. To see what the code
+tried to reach, add `box net "$name" log --denied`.
 
-`--no-config` matters for pull requests: without it, a `boxvm.toml` in the pull
-request could choose its own network rules and shared directories.
+If one workflow run has several such jobs, add something unique to `name` for each.
 
-## Download first, then test without network
+### Other CI systems
 
-With a name, the sandbox stays for several steps, and you can remove a rule in between:
+The last step is plain Bash with `ssh`, `git` and `tar`, so it should work in GitLab CI,
+Jenkins or Forgejo too, with the same two secrets. We have not tested those.
+
+1. Save the step as a file in your repository, for example `ci/sandbox.sh`.
+2. Build `name` from the system's job number, such as `ci-$CI_JOB_ID`.
+3. Run it with `bash ci/sandbox.sh </dev/null`.
+
+> Do not paste the commands into the job directly. If the CI system feeds the job to
+> the shell through standard input, `ssh` swallows the lines after it. The tests are
+> then skipped and the job still succeeds.
+
+## Use Kubernetes instead
+
+Install `boxvm` and `kubectl` on the runner, give it a kubeconfig, and replace one line
+of the script. The rest stays the same:
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
-name=ci-$$
-trap 'boxvm rm -f "$name"' EXIT
-boxvm create "$name" --no-config -i node:24 -a @npm -v .:/src:ro
-boxvm exec "$name" -- sh -c 'cp -r /src /work && cd /work && npm ci'
-boxvm net "$name" remove @npm
-boxvm exec "$name" -w /work -- npm test
-boxvm cp "$name:/work/dist" ./out          # fetch a result
-boxvm net "$name" log --denied             # what it tried to reach
+box() { boxvm --k8s "$@"; }
 ```
 
-## Secrets and deployment
+[Prepare the cluster](kubernetes.md) first. Whoever can create pods in the `boxvm`
+namespace can take over its nodes, so use a cluster or nodes just for this.
 
-- The sandbox gets no variables of the job. Pass one with `-e NAME`, only to the command that needs it.
-- Keep deployment outside the sandbox: build in it, copy the result out, and deploy in a separate job that holds the credentials. The result is still made by untrusted code, so do not run it there.
-- Treat files that come out of the sandbox as untrusted, and do not save them to a cache that trusted jobs use.
+## Keep it safe
 
-## GitLab, Jenkins, Forgejo and others
+- **Protect the key.** It gives a shell as `boxvm` on the machine, and with it every sandbox there. Use a machine that has no other purpose. Anyone who can change the workflow can read the key.
+- **Pull requests from forks** get no secrets from GitHub, so this job cannot run for them. Do not switch to `pull_request_target` to get around that and then run the pull request's own scripts on the runner.
+- **The sandbox gets no variables of the job.** Pass one with `box exec -e NAME=VALUE`, only to the command that needs it.
+- **Deploy in a separate job** that holds those credentials. The result was made by untrusted code, so do not run it in that job.
 
-Any runner works if it executes commands directly on a Linux machine with KVM, for
-example GitLab's shell executor. Install boxvm for the user the runner runs as, then:
+## Clean up
 
-```yaml
-# .gitlab-ci.yml
-test:
-  tags: [kvm]
-  script:
-    - boxvm run --no-config -i node:24 -a @npm -v .:/src:ro -- sh -c 'cp -r /src /work && cd /work && npm ci && npm test'
+If a runner is killed, its sandbox stays. It stops by itself when it is
+[idle](config.md#stop-when-idle), but keeps its disk. List and delete such sandboxes
+from your own computer:
+
+```console
+$ boxvm --host ci ls
+$ boxvm --host ci rm -f ci-1234-1
 ```
 
-We have not tested GitLab, Jenkins or Forgejo. A runner that puts each job in a
-container needs access to `/dev/kvm` and `/dev/vhost-vsock`, and nested user namespaces.
-
-If a job is killed on a machine you keep, its sandbox may remain. It stops when
-it is [idle](config.md#stop-when-idle) if it has a name; delete it with `boxvm rm -f`.
-
-## Runners without KVM
-
-boxvm can start the VMs in a [Kubernetes cluster](kubernetes.md) instead. The runner
-needs only the `boxvm` binary, `kubectl` and access to the cluster. Its directories
-cannot be shared, so send the files:
-
-```bash
-export BOXVM_K8S=true
-name=ci-$$
-trap 'boxvm rm -f "$name"' EXIT
-boxvm create "$name" --no-config -i node:24 -a @npm
-git archive HEAD | boxvm exec "$name" -- sh -c 'mkdir /work && tar -x -C /work'
-boxvm exec "$name" -w /work -- sh -c 'npm ci && npm test'
-```
-
-With `BOXVM_HOST=NAME` instead, the same script uses a [remote machine](remote.md).
+After you update boxvm, run `boxvm host setup ci` to update it on the machine.
