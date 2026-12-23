@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>boxvm</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='1.5' y='1.5' width='13' height='13' rx='3' fill='none' stroke='%230f8a6d' stroke-width='2'/><rect x='5.5' y='5.5' width='5' height='5' rx='1' fill='%230f8a6d'/></svg>">
+<link rel="stylesheet" href="/xterm.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<aside>
+  <header><h1>boxvm</h1><span id="backend"></span></header>
+  <button id="new" class="primary">New sandbox</button>
+  <nav id="list" aria-label="Sandboxes"></nav>
+</aside>
+
+<main>
+  <section id="empty">
+    <h2>No sandbox selected</h2>
+    <p>Create one to get a Linux machine of its own, with no network until you allow it.</p>
+  </section>
+
+  <section id="detail" hidden>
+    <header>
+      <div><h2 id="name"></h2><p id="facts"></p></div>
+      <div class="actions">
+        <button id="toggle"></button>
+        <button id="delete" class="danger">Delete</button>
+      </div>
+    </header>
+    <div class="panes">
+      <div id="terminal" class="pane"><p id="term-note"></p><div id="term"></div></div>
+      <div id="network" class="pane">
+        <h3>Network</h3>
+        <label class="row">When no rule matches
+          <select id="default"><option value="deny">Deny</option><option value="allow">Allow public hosts</option></select>
+        </label>
+        <ul id="rules"></ul>
+        <form id="add-rule" class="row">
+          <select name="action" aria-label="Rule type"><option value="allow">Allow</option><option value="deny">Deny</option></select>
+          <input name="rule" list="presets" placeholder="example.com:443 or @pypi" aria-label="Rule" required autocomplete="off" spellcheck="false">
+          <button>Add</button>
+        </form>
+        <h3>Connections</h3>
+        <ol id="log"></ol>
+        <div id="mounts"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="create">
+  <form method="dialog">
+    <h2>New sandbox</h2>
+    <label>Name<input name="name" required pattern="[a-z0-9][a-z0-9\-]{0,39}" placeholder="my-project" autocomplete="off"><small>Lowercase letters, digits and dashes</small></label>
+    <label>Image<input name="image" placeholder="python:3.13" autocomplete="off" spellcheck="false"><small id="image-hint"></small></label>
+    <div class="cols">
+      <label>CPUs<input name="cpus" type="number" min="1" placeholder="4"></label>
+      <label>Memory<input name="memory" placeholder="2G"></label>
+      <label>Disk<input name="disk" placeholder="20G"></label>
+    </div>
+    <label>Allowed hosts<textarea name="allow" rows="2" placeholder="@pypi&#10;api.example.com:443" spellcheck="false"></textarea><small>One per line. Empty means no network.</small></label>
+    <label class="local">Shared directories<textarea name="mounts" rows="2" placeholder="/home/me/project&#10;/home/me/data:/data:ro" spellcheck="false"></textarea><small>One per line: host path, optional path in the sandbox, optional :ro</small></label>
+    <label class="local">Published ports<input name="ports" placeholder="8080:80" autocomplete="off"><small>Host port, then sandbox port. Separate several with spaces.</small></label>
+    <p id="create-error" class="error" role="alert"></p>
+    <div class="actions"><button type="button" id="cancel">Cancel</button><button class="primary" id="submit">Create sandbox</button></div>
+  </form>
+</dialog>
+
+<dialog id="login">
+  <form method="dialog">
+    <h2>Connect</h2>
+    <p>Open the link that <code>boxvm serve</code> printed, or paste its token.</p>
+    <label>Token<input name="token" type="password" required autocomplete="off"></label>
+    <div class="actions"><button class="primary">Connect</button></div>
+  </form>
+</dialog>
+
+<div id="toast" role="alert" hidden></div>
+<datalist id="presets"></datalist>
+<script src="/xterm.js"></script>
+<script src="/addon-fit.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

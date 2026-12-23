@@ -1,0 +1,23 @@
+# Summary
+
+[boxvm](index.md)
+
+- [Install](install.md)
+- [First sandbox](quickstart.md)
+- [How it works](how-it-works.md)
+
+# Guides
+
+- [Control the network](network.md)
+- [Share files](files.md)
+- [Images, resources and boxvm.toml](config.md)
+- [Web UI and HTTP API](web.md)
+- [Claude Code, Codex and OpenCode](agents.md)
+  - [Example: Claude Code writes and runs a program](example-claude.md)
+  - [Skills and example prompts](prompts.md)
+- [Kubernetes](kubernetes.md)
+
+# Reference
+
+- [Security model](security.md)
+- [Troubleshooting](troubleshooting.md)

@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "boxvm": { "command": "boxvm", "args": ["mcp", "--allow", "@pypi"] }
+  }
+}

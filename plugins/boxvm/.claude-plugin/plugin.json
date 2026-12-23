@@ -1,0 +1,7 @@
+{
+  "name": "boxvm",
+  "version": "0.2.0",
+  "description": "Run code in isolated microVM sandboxes with a network allowlist",
+  "author": { "name": "boxvm" },
+  "license": "MIT OR Apache-2.0"
+}

@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# End-to-end tests against real VMs. Needs KVM, podman and internet access.
+# Scenarios are independent and run in parallel. Usage: tests/e2e.sh [scenario...]
+cd "$(dirname "$0")/.." || exit 1
+export B=$PWD/target/x86_64-unknown-linux-musl/release/boxvm
+export IMG=docker.io/library/alpine:3.22 ID=t$$
+T=$(mktemp -d); export T
+trap 'for s in $($B ls | awk -v p="$ID-|^agent-$ID" "\$1 ~ p {print \$1}"); do $B rm -f "$s"; done; rm -rf "$T"' EXIT
+
+check() { # description, expected substring, actual
+  if [[ "$3" == *"$2"* ]]; then echo "ok    $1"; else echo "FAIL  $1: expected '$2', got: ${3:0:400}"; fi
+}
+refute() { if [[ "$3" == *"$2"* ]]; then echo "FAIL  $1: found '$2'"; else echo "ok    $1"; fi; }
+box() { timeout 50 "$B" "$@" </dev/null 2>&1; }
+
+t_basic() {
+  o=$(box run --no-config -i $IMG -m 2G -- sh -c 'id -u; uname -r; echo err >&2; exit 7'; echo "code=$?")
+  check "exit code is passed on" code=7 "$o"; check "guest kernel" -virt "$o"; check stderr err "$o"
+  check "stdin" 5000000 "$(head -c 5000000 /dev/zero | timeout 50 "$B" run --no-config -i $IMG -m 256M -- sh -c 'cat | wc -c')"
+  check "unknown command" "cannot run" "$(box run --no-config -i $IMG -- nope)"
+  check "tty" "rows 24" "$(script -qec "$B run --no-config -i $IMG -- stty -a" /dev/null </dev/null)"
+}
+t_files() {
+  w=$T/ws; mkdir -p "$w/.git/hooks" "$w/secret"; echo k > "$w/secret/key"; echo e > "$w/.env"; echo hook > "$w/.git/hooks/h"
+  o=$(box run --no-config -i $IMG -v "$w:/w" -v "$w:/ro:ro" --hide "$w/secret" --hide "$w/.env" --protect "$w/.git/hooks" -- sh -c '
+    echo new > /w/new; echo "env=[$(cat /w/.env)] secret=[$(ls /w/secret)] ro=[$(cat /ro/.env /ro/secret/*)]"
+    mount -o remount,rw /ro; echo x > /ro/f; echo x > /w/.git/hooks/h; mv /w/.git /w/g2; rm -rf /w/.git; umount /w/.git/hooks; echo x > /w/.git/hooks/h; ln -s /etc/passwd /w/l; cat /w/l | wc -l')
+  check "hidden paths are empty" "env=[] secret=[] ro=[" "$o"; refute "hidden in read-only mount" "ro=[e" "$o"
+  check "writes reach the host, owned by the user" "new $(id -u)" "$(cat "$w/new") $(stat -c %u "$w/new")"
+  check "protected file unchanged" hook "$(cat "$w/.git/hooks/h")"
+  check "read-only mount" absent "$([ -e "$w/f" ] || echo absent)"
+  check "state directory is off limits" refusing "$(box run --no-config -i $IMG -v "$HOME/.local/share/boxvm/images" -- true)"
+  o=$(box run --no-config -i $IMG -u 1234 -v "$w:/w" -- sh -c 'id -u; echo u > /w/byuser'); check "other user" 1234 "$o"; check "other user can write" u "$(cat "$w/byuser")"
+}
+t_net() {
+  o=$(box run --no-config -i $IMG -a example.com -- sh -c '
+    wget -qO- http://example.com | grep -c -i "<title>"; wget -qO- https://example.com | grep -c -i "<title>"
+    for u in http://neverssl.com http://1.1.1.1 http://169.254.169.254 http://127.0.0.1:22 http://host.internal:22 http://localtest.me; do wget -T5 -qO- $u >/dev/null 2>&1 && echo "LEAK $u"; done; echo done')
+  check "allowed host over http and https" $'1\n1' "$o"; refute "nothing else is reachable" LEAK "$o"; check "ran to the end" done "$o"
+  o=$(box run --no-config -i $IMG --net allow -- sh -c '
+    wget -T5 -qO- http://example.org >/dev/null && echo public-ok
+    for u in http://127.0.0.1:22 http://169.254.169.254 http://10.0.0.1 http://192.168.1.1 http://localtest.me; do wget -T5 -qO- $u >/dev/null 2>&1 && echo "LEAK $u"; done')
+  check "open mode reaches public hosts" public-ok "$o"; refute "open mode does not reach private addresses" LEAK "$o"
+  # Same address, other server name: domain fronting.
+  n=$ID-front; box create $n --no-config -i docker.io/library/buildpack-deps:trixie-scm -a example.com >/dev/null
+  box exec $n -- sh -c 'ip=$(getent ahostsv4 example.com | awk "{print \$1; exit}"); curl -sS -m8 --resolve www.iana.org:443:$ip https://www.iana.org/' >/dev/null
+  check "domain fronting is refused" "TLS server name www.iana.org" "$(box net $n log --denied)"
+}
+t_life() {
+  n=$ID-life; python3 -I -m http.server 18099 --bind 127.0.0.1 -d "$T" >/dev/null 2>&1 & srv=$!; echo from-host > "$T/hello"
+  box create $n --no-config -i $IMG --disk 3G -p 18098:80 -e FOO=bar >/dev/null
+  check "starts on demand, env" bar "$(box exec $n -- sh -c 'echo $FOO; echo keep > /root/f; sync')"
+  check "disk limit applies" 2. "$(box exec $n -- df -h /)"
+  box exec $n -- sh -c 'wget -T3 -qO- http://host.internal:18099/hello' | grep -q from-host && echo "FAIL  host is reachable without a rule"
+  box net $n allow host.internal:18099
+  check "rule applies to a running sandbox" from-host "$(box exec $n -- wget -T5 -qO- http://host.internal:18099/hello)"
+  box net $n remove host.internal:18099
+  refute "removed rule stops working" from-host "$(box exec $n -- wget -T3 -qO- http://host.internal:18099/hello)"
+  check "denials are logged" "host.internal:18099" "$(box net $n log --denied)"
+  box exec $n -- sh -c 'mkdir /www; echo from-guest > /www/i; setsid sh -c "while :; do { printf \"HTTP/1.0 200 OK\r\n\r\n\"; cat /www/i; } | nc -l -p 80; done" >/dev/null 2>&1 </dev/null &'
+  sleep 1; check "published port" from-guest "$(curl -s -m5 http://127.0.0.1:18098/)"
+  mkdir -p "$T/src/d"; echo c > "$T/src/d/f"; box cp "$T/src" $n:/tmp >/dev/null; box cp $n:/tmp/src "$T/back"
+  check "cp both ways" c "$(cat "$T/back/src/d/f")"
+  s=$(date +%s); box stop $n; check "stops quickly" yes "$([ $(($(date +%s) - s)) -lt 5 ] && echo yes)"
+  check "disk survives a restart" keep "$(box exec $n -- cat /root/f)"
+  check "rm refuses a running sandbox" running "$(box rm $n)"; box rm -f $n; refute "gone" $n "$(box ls)"
+  kill $srv
+}
+t_mcp() {
+  o=$(python3 -I - <<'P'
+import subprocess, json, os
+b, t, i, img = (os.environ[k] for k in ("B", "T", "ID", "IMG"))
+os.makedirs(t + "/proj/.git/hooks", exist_ok=True)
+p = subprocess.Popen([b, "mcp"], cwd=t + "/proj", stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+n = 0
+def rpc(m, **a):
+    global n; n += 1
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": n, "method": m, "params": a}) + "\n"); p.stdin.flush()
+    r = json.loads(p.stdout.readline()); assert r["id"] == n; return r["result"]
+def tool(tool_name, **a):
+    r = rpc("tools/call", name=tool_name, arguments=a); return ("ERR " if r["isError"] else "") + r["content"][0]["text"]
+print(rpc("initialize", protocolVersion="2025-06-18", capabilities={})["serverInfo"]["name"], len(rpc("tools/list")["tools"]))
+s = "agent-" + i
+print("evil:", tool("sandbox_create", name=i, image=img, allow=["evil.com"]))
+print("home:", tool("sandbox_create", name=i, image=img, mounts=[{"path": "/etc"}]))
+print("other:", tool("sandbox_exec", sandbox="someone", command="id"))
+print(tool("sandbox_create", name=i, image=img, allow=["@alpine"], mounts=[{"path": t + "/proj"}]))
+print("exec:", tool("sandbox_exec", sandbox=s, command="pwd; echo x > .git/hooks/h; echo hi > made; exit 3"))
+print("write:", tool("sandbox_write_file", sandbox=s, path="/a/b c/f", content="data-é"), tool("sandbox_read_file", sandbox=s, path="/a/b c/f"))
+print("apk:", tool("sandbox_exec", sandbox=s, command="apk add -q jq && jq --version"))
+print("slow:", tool("sandbox_exec", sandbox=s, command="sleep 60", timeout_seconds=1))
+print("left:", tool("sandbox_exec", sandbox=s, command="sleep 1; pgrep -f 'sleep 6[0]' || echo none"))
+print("log:", tool("sandbox_network_log", sandbox=s)); print("del:", tool("sandbox_delete", sandbox=s)); print("list:", tool("sandbox_list"))
+print("hooks", os.listdir(t + "/proj/.git/hooks"), "made", os.path.exists(t + "/proj/made"))
+P
+)
+  check "handshake" "boxvm 7" "$o"; check "unapproved host" "evil: ERR" "$o"; check "unapproved mount" "home: ERR" "$o"; check "foreign sandbox" "other: ERR" "$o"
+  check "exec" "exit code: 3" "$o"; check "files" "data-é" "$o"; check "package install" "jq-1" "$o"; check "timeout" "timed out" "$o"
+  check "timed-out command is killed" none "$(grep -A3 left: <<<"$o")"; check "log" dl-cdn.alpinelinux.org "$o"; check "git hooks stay protected" "hooks [] made True" "$o"
+}
+t_web() {
+  export BOXVM_TOKEN=0123456789abcdef0123; "$B" serve --listen 127.0.0.1:17777 >/dev/null & srv=$!; sleep 0.5
+  a() { curl -s -m40 -H "Authorization: Bearer $BOXVM_TOKEN" -H 'Content-Type: application/json' "$@"; }; u=http://127.0.0.1:17777; n=$ID-web
+  check "token required" 401 "$(curl -s -o /dev/null -w '%{http_code}' $u/api/sandboxes)"; check "page" "<title>boxvm" "$(curl -s $u/)"
+  check "create" $n "$(a $u/api/sandboxes -d "{\"name\":\"$n\",\"image\":\"$IMG\",\"allow\":[\"example.com\"]}")"
+  check "option injection is refused" "invalid sandbox name" "$(a $u/api/sandboxes -d '{"name":"--help"}')"
+  check "exec" '"stdout":"hi\n"' "$(a $u/api/sandboxes/$n/exec -d '{"command":["echo","hi"]}')"
+  a $u/api/sandboxes/$n/net -d '{"action":"allow","rules":["foo.com:1"]}' >/dev/null; check "edit policy" foo.com:1 "$(a $u/api/sandboxes)"
+  o=$(N=$n python3 -I - <<'P'
+import socket, os, struct, time
+s = socket.create_connection(("127.0.0.1", 17777)); s.settimeout(8)
+s.sendall(f"GET /ws/{os.environ['N']} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n".encode())
+def f(op, d): s.sendall(bytes([0x80 | op, 0x80 | len(d)]) + b"\0\0\0\0" + d)
+f(1, os.environ["BOXVM_TOKEN"].encode()); f(1, b"33,99"); time.sleep(1); f(2, b"stty size; echo A$((40+2))B\n")
+d = b""
+try:
+    while b"A42B" not in d: d += s.recv(4096)
+except Exception as e: d += repr(e).encode()
+print(d.decode(errors="replace"))
+P
+); check "terminal" A42B "$o"; check "terminal size" "33 99" "$o"
+  a -X DELETE $u/api/sandboxes/$n >/dev/null; refute "delete" $n "$(a $u/api/sandboxes)"; kill $srv
+}
+
+all=(basic files net life mcp web); [ $# -gt 0 ] && all=("$@")
+for t in "${all[@]}"; do t_$t > "$T/$t.out" 2>&1 & pids+=($!); done
+wait "${pids[@]}"
+for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; done
+! grep -qE '^FAIL|command not found|Traceback' "$T"/*.out

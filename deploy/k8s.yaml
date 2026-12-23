@@ -1,0 +1,71 @@
+# Namespace, permissions and web UI for running sandboxes on Kubernetes.
+# Create the token first:
+#   kubectl create namespace boxvm
+#   kubectl -n boxvm create secret generic boxvm-web --from-literal=token=$(openssl rand -hex 24)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: boxvm
+  labels:
+    # Sandbox pods are privileged because they need /dev/kvm and /dev/vhost-vsock.
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: boxvm-web, namespace: boxvm }
+---
+# Anyone who can create pods here can create privileged ones, so treat access to
+# this namespace, and to the web UI, like root on the nodes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: boxvm-web, namespace: boxvm }
+rules:
+  - apiGroups: [""]
+    resources: [pods, secrets, persistentvolumeclaims]
+    verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [get, create]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: boxvm-web, namespace: boxvm }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: boxvm-web }
+subjects: [{ kind: ServiceAccount, name: boxvm-web, namespace: boxvm }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: boxvm-web, namespace: boxvm, labels: { app: boxvm-web } }
+spec:
+  selector: { matchLabels: { app: boxvm-web } }
+  template:
+    metadata: { labels: { app: boxvm-web } }
+    spec:
+      serviceAccountName: boxvm-web
+      securityContext: { runAsUser: 1000, runAsGroup: 1000, runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: web
+          image: localhost/boxvm:0.1.0 # keep in step with BOXVM_RUNNER_IMAGE
+          command: [boxvm, serve, --listen=0.0.0.0:7777]
+          env:
+            - { name: BOXVM_K8S, value: "true" }
+            - { name: BOXVM_NAMESPACE, value: boxvm }
+            - { name: BOXVM_RUNNER_IMAGE, value: "localhost/boxvm:0.1.0" }
+            - { name: BOXVM_TOKEN, valueFrom: { secretKeyRef: { name: boxvm-web, key: token } } }
+            - { name: HOME, value: /tmp }
+          ports: [{ containerPort: 7777 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 7777 } }
+          resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 256Mi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: boxvm-web, namespace: boxvm }
+spec:
+  selector: { app: boxvm-web }
+  ports: [{ port: 7777 }]

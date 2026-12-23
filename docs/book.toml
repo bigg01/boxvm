@@ -1,0 +1,8 @@
+[book]
+title = "boxvm"
+description = "MicroVM sandboxes with host-enforced network and filesystem policy"
+language = "en"
+src = "src"
+
+[output.html]
+additional-js = ["theme/mermaid.min.js", "theme/mermaid-init.js"]

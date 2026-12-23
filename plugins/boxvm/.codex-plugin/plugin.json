@@ -1,0 +1,9 @@
+{
+  "name": "boxvm",
+  "version": "0.2.0",
+  "description": "Run code in isolated microVM sandboxes with a network allowlist",
+  "license": "MIT OR Apache-2.0",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": { "displayName": "boxvm", "shortDescription": "Isolated microVM sandboxes", "category": "Developer Tools" }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "boxvm",
+  "owner": { "name": "boxvm" },
+  "plugins": [
+    { "name": "boxvm", "source": "./plugins/boxvm", "description": "Run code in isolated microVM sandboxes" }
+  ]
+}

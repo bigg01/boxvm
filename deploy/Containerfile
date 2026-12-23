@@ -1,0 +1,28 @@
+# Runs sandboxes on Kubernetes, and the web UI for them.
+# Build from the repository root: podman build -f deploy/Containerfile -t boxvm .
+FROM docker.io/library/rust:1.92-trixie AS build
+RUN rustup target add x86_64-unknown-linux-musl
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY .cargo .cargo
+COPY src src
+COPY web web
+RUN cargo build --release --locked && cp target/x86_64-unknown-linux-musl/release/boxvm /boxvm
+
+FROM docker.io/library/alpine:3.22 AS kernel
+RUN apk add --no-cache linux-virt && mkdir /kernel && cp /boot/vmlinuz-virt /kernel/vmlinuz && cp -r /lib/modules/* /kernel/modules
+COPY --from=build /boxvm /boxvm
+RUN /boxvm __initrd /kernel && rm -r /kernel/modules
+
+FROM docker.io/library/debian:trixie-slim
+ARG KUBECTL=v1.34.3
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      bubblewrap ca-certificates curl e2fsprogs qemu-system-x86 qemu-utils \
+ && curl -fsSLo /usr/local/bin/kubectl https://dl.k8s.io/release/$KUBECTL/bin/linux/amd64/kubectl \
+ && echo "$(curl -fsSL https://dl.k8s.io/release/$KUBECTL/bin/linux/amd64/kubectl.sha256)  /usr/local/bin/kubectl" | sha256sum -c - \
+ && chmod 755 /usr/local/bin/kubectl \
+ && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
+COPY --from=kernel /kernel /usr/share/boxvm/kernel
+COPY --from=build /boxvm /usr/local/bin/boxvm
+ENV BOXVM_KERNEL_DIR=/usr/share/boxvm/kernel XDG_DATA_HOME=/data/state XDG_RUNTIME_DIR=/run/user
+CMD ["boxvm", "--help"]

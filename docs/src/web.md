@@ -1,0 +1,40 @@
+# Web UI and HTTP API
+
+```console
+$ boxvm serve
+boxvm web UI: http://127.0.0.1:7777/#token=…
+```
+
+![A sandbox with its terminal, network rules and connection log](images/web-ui.png)
+
+Open the printed link. You can create sandboxes, use a terminal, edit network
+rules and watch connections. A denied connection has an **Allow** button.
+
+> The token gives full control: its holder can create a sandbox that shares any
+> of your files. Keep the server on `127.0.0.1`. For access from elsewhere, use
+> an SSH tunnel or a proxy with HTTPS.
+
+The token is stored in `~/.local/share/boxvm/web-token`. Delete the file and
+restart to get a new one, or set your own in `BOXVM_TOKEN`.
+
+## API
+
+From Python or TypeScript, use the [SDK](sdk.md) instead.
+
+Send the token as `Authorization: Bearer TOKEN`.
+
+| Request | Body |
+|---|---|
+| `GET /api/sandboxes` | |
+| `POST /api/sandboxes` | `{"name": "dev", "image": "node:24", "allow": ["@npm"]}`; creates and starts it |
+| `POST /api/sandboxes/NAME/start`, `…/stop` | |
+| `DELETE /api/sandboxes/NAME` | |
+| `POST /api/sandboxes/NAME/exec` | `{"command": ["npm", "test"], "timeout_seconds": 60}` |
+| `GET /api/sandboxes/NAME/files?path=/a/b` | Returns the file, up to 64 MiB |
+| `PUT /api/sandboxes/NAME/files?path=/a/b` | The file's content |
+| `POST /api/sandboxes/NAME/net` | `{"action": "allow", "rules": ["example.com:443"]}` |
+| `GET /api/sandboxes/NAME/net/log` | |
+
+Creating also accepts `cpus`, `memory`, `disk`, `user`, `workdir`, `mounts`,
+`hide`, `protect`, `deny`, `net`, `ports` and `env`, with the same meaning as on
+the command line. Errors come back as `{"error": "…"}`.
