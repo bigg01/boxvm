@@ -39,7 +39,7 @@ impl Limits {
             r.push(p.canonicalize().with_context(|| format!("resolving {}", p.display()))?);
         }
         let allow = if allow.is_empty() { DEFAULT_ALLOW.iter().map(|s| s.to_string()).collect() } else { allow };
-        crate::policy::Policy { allow: allow.clone(), ..Default::default() }.compile()?;
+        crate::policy::Policy { allow: crate::preset::expand(&allow)?, ..Default::default() }.compile()?;
         Ok(Limits { roots: r, allow, sandboxes })
     }
 

@@ -1,0 +1,18 @@
+#cloud-config
+# First start of a VM for boxvm: creates the user that runs the sandboxes, and
+# prepares the machine with the script that `boxvm host add` also uses.
+users:
+  - default
+  - name: boxvm # without sudo
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys: [${jsonencode(ssh_key)}]
+# For the administrator, the default user of the image, who has sudo.
+ssh_authorized_keys: [${jsonencode(ssh_key)}]
+write_files:
+  - path: /root/prepare-host.sh
+    encoding: b64
+    content: ${base64encode(script)}
+runcmd:
+  # On its own, because the script waits for cloud-init to end. Log: journalctl -u boxvm-prepare
+  - [systemd-run, --no-block, --unit=boxvm-prepare, sh, -c, "sh /root/prepare-host.sh boxvm && touch /var/lib/boxvm-ready"]

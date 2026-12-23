@@ -43,6 +43,16 @@ you which one you have. The same commands work as `kubectl boxvm` on a
 | `net NAME log` | Connection attempts. Options: `-f` follow, `-d` only denied, `--last N`, `--json` |
 | `net NAME presets` | List the presets |
 
+**MCP plugins**
+
+| Command | What it does |
+|---|---|
+| `mcps` | List your [MCP plugins](mcp-plugins.md) |
+| `mcps --tools PLUGIN` | Ask its server which tools it has |
+| `mcps NAME` | Plugins that a sandbox may use |
+| `mcps NAME allow PLUGIN...`, `mcps NAME remove PLUGIN...` | Change that, at once |
+| `mcps NAME log` | Tool calls. Same options as `net NAME log` |
+
 **Interfaces and setup**
 
 | Command | What it does |
@@ -74,6 +84,7 @@ you which one you have. The same commands work as `kubectl boxvm` on a
 | `-a`, `--allow RULE` | | [Allow connections](network.md) |
 | `--deny RULE` | | Refuse connections; wins over `--allow` |
 | `--net allow` or `deny` | `deny` | When no rule matches |
+| `--mcp PLUGIN` | | Allow the tools of an [MCP plugin](mcp-plugins.md) |
 | `-p`, `--publish [ADDRESS:]PORT[:PORT]` | | [Publish a port](network.md#publish-a-port) |
 | `-e`, `--env NAME[=VALUE]` | | Set a variable, or copy it from your shell |
 | `-u`, `--user USER` | The image's user | |

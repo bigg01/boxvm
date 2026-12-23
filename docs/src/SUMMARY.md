@@ -11,6 +11,7 @@
 - [Everyday tasks](tasks.md)
 - [Manage sandboxes](manage.md)
 - [Control the network](network.md)
+- [MCP plugins](mcp-plugins.md)
 - [Share files](files.md)
 - [Images, resources and boxvm.toml](config.md)
 - [Permission profiles](profiles.md)
@@ -27,6 +28,11 @@
 - [CI/CD](ci.md)
 - [Remote machines and clouds](remote.md)
   - [Prepare a remote machine](prepare-machine.md)
+  - [Prepare a VM on Proxmox](prepare-proxmox.md)
+  - [Prepare a VM on Google Cloud](prepare-gcp.md)
+  - [Prepare a VM on AWS](prepare-aws.md)
+  - [Prepare a VM on Azure](prepare-azure.md)
+  - [Create machines with OpenTofu](opentofu.md)
 - [Kubernetes](kubernetes.md)
 
 # Reference

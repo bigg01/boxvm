@@ -15,12 +15,16 @@ macro_rules! builtin {
 
 const BUILTIN: &[(&str, &str)] = builtin!["agent", "aws", "azure", "claude", "gcp", "go", "java", "node", "offline", "python", "review", "rust"];
 
-fn dir() -> Result<PathBuf> {
+pub fn config_dir() -> Result<PathBuf> {
     let base = match std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()) {
         Some(d) => d,
         None => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".config"),
     };
-    Ok(base.join("boxvm/profiles"))
+    Ok(base.join("boxvm"))
+}
+
+fn dir() -> Result<PathBuf> {
+    Ok(config_dir()?.join("profiles"))
 }
 
 /// The text of a profile. Your own win over built-in ones.

@@ -28,7 +28,12 @@ pub fn main(be: &Backend, name: Option<String>, mut opts: Create, args: Vec<Stri
     be.start(&name)?;
     // Only for this session, so never stored. Elsewhere it would show up in a process list.
     let env = if be.0.is_none() { KEYS.iter().filter_map(|k| Some((k.to_string(), std::env::var(k).ok()?))).collect() } else { vec![] };
-    let command = [vec!["claude".to_string()], args].concat();
+    let mut command = vec!["claude".to_string()];
+    let plugins = be.load(&name)?.mcp;
+    if !plugins.is_empty() {
+        command.push(format!("--mcp-config={}", crate::gateway::client_config(&plugins)));
+    }
+    command.extend(args);
     let tty = client::interactive();
     let code = be.exec(&name, tty, ExecArgs { command, env, ..Default::default() })?;
     if tty {
