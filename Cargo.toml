@@ -11,7 +11,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 clap = { version = "4", features = ["derive", "env"] }
 flate2 = "1"
 libc = "0.2"
-nix = { version = "0.30", features = ["fs", "ioctl", "mount", "net", "process", "reboot", "resource", "sched", "signal", "socket", "term", "time", "user", "hostname"] }
+nix = { version = "0.31", features = ["fs", "ioctl", "mount", "net", "process", "reboot", "resource", "sched", "signal", "socket", "term", "time", "user", "hostname"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "io-std", "process", "signal", "sync", "time", "macros", "fs"] }
