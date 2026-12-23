@@ -1,0 +1,52 @@
+# Builds the documentation, and publishes it to GitHub Pages from main.
+# Needs Settings > Pages > Source set to "GitHub Actions" once.
+name: Docs
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Install mdBook
+        env:
+          VERSION: 0.5.2
+          SHA256: 084e4342ba564db270108763e404a7d1f309d932651a22484e93c0dc1a071f6d
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/mdbook.tar.gz" "https://github.com/rust-lang/mdBook/releases/download/v$VERSION/mdbook-v$VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/mdbook.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/bin" && tar xzf "$RUNNER_TEMP/mdbook.tar.gz" -C "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: make docs
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with: { path: docs/book }
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

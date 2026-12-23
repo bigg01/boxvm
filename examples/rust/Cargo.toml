@@ -1,0 +1,11 @@
+[package]
+name = "boxvm-example"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["json"] }
+
+[workspace]

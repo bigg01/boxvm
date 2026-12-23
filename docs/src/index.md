@@ -1,3 +1,5 @@
+<img src="images/logo.svg" alt="" width="88" height="88">
+
 # boxvm
 
 boxvm gives you disposable Linux machines on your own computer. Each sandbox is
@@ -15,4 +17,4 @@ $ boxvm run -i python:3.13 -a @pypi -v . -- sh -c 'pip install -q requests && py
 ```
 
 Use it from the command line, from a [web UI](web.md), from
-[coding agents](agents.md), or on [Kubernetes](kubernetes.md).
+[coding agents](agents.md), from [Python and TypeScript](sdk.md), or on [Kubernetes](kubernetes.md).

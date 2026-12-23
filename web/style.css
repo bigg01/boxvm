@@ -14,7 +14,7 @@
 [hidden] { display: none !important; }
 body { margin: 0; height: 100dvh; display: grid; grid-template-columns: 250px minmax(0, 1fr); background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
 h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
-h1 { font-size: 17px; }
+h1 { font-size: 17px; display: flex; align-items: center; gap: 8px; }
 h2 { font-size: 19px; }
 h3 { font-size: 14px; margin-top: 6px; }
 small, #facts, #backend, #empty p { color: var(--dim); }
@@ -27,7 +27,7 @@ button:disabled { opacity: .55; cursor: default; }
 .danger, .error { color: var(--bad); }
 
 aside { border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 14px; overflow: auto; }
-aside header { display: flex; align-items: baseline; justify-content: space-between; padding: 0 4px; }
+aside header { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
 #list { display: flex; flex-direction: column; gap: 2px; }
 #list button { display: grid; grid-template-columns: 10px minmax(0, 1fr); column-gap: 9px; align-items: center; text-align: left; border-color: transparent; background: none; padding: 7px 8px; }
 #list button[aria-current] { background: var(--panel); border-color: var(--line); }
@@ -37,6 +37,7 @@ aside header { display: flex; align-items: baseline; justify-content: space-betw
 #list i.running { background: var(--accent); border-color: var(--accent); }
 
 main { min-width: 0; min-height: 0; }
+#empty img { justify-self: center; margin-bottom: 8px; }
 #empty { height: 100%; display: grid; place-content: center; gap: 6px; text-align: center; padding: 24px; }
 #detail { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 #detail > header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 18px; }

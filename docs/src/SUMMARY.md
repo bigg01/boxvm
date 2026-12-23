@@ -15,6 +15,8 @@
 - [Claude Code, Codex and OpenCode](agents.md)
   - [Example: Claude Code writes and runs a program](example-claude.md)
   - [Skills and example prompts](prompts.md)
+- [Python and TypeScript SDK](sdk.md)
+- [Examples](examples.md)
 - [Kubernetes](kubernetes.md)
 
 # Reference

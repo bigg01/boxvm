@@ -97,6 +97,7 @@ pub fn main(ops: Ops, listen: std::net::SocketAddr, until_stdin_closes: bool) ->
             .route("/", file("text/html; charset=utf-8", include_str!("../web/index.html")))
             .route("/app.js", file("text/javascript", include_str!("../web/app.js")))
             .route("/style.css", file("text/css", include_str!("../web/style.css")))
+            .route("/logo.svg", file("image/svg+xml", include_str!("../assets/logo.svg")))
             .route("/xterm.js", file("text/javascript", include_str!("../web/vendor/xterm.js")))
             .route("/addon-fit.js", file("text/javascript", include_str!("../web/vendor/addon-fit.js")))
             .route("/xterm.css", file("text/css", include_str!("../web/vendor/xterm.css")))

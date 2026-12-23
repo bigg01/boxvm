@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.svg" alt="" width="96" height="96"></p>
+
 # boxvm
 
 Local microVM sandboxes for Linux, fully open source and rootless. Every sandbox
@@ -10,7 +12,10 @@ $ boxvm run -i python:3.13 -a @pypi -v . -- sh -c 'pip install -q requests && py
 - No network until you allow a host. Rules apply live, and every attempt is logged.
 - Shared directories can be read-only, or have parts hidden or protected.
 - Works from the CLI, a web UI, and Claude Code, Codex and OpenCode.
+- [Python and TypeScript SDKs](docs/src/sdk.md) for agent frameworks.
 - Runs on your machine or on Kubernetes.
+
+![The web UI after a sandbox tried to reach containerize.ch, which a rule blocks](docs/src/images/web-ui-blocked.png)
 
 ## How it works
 
@@ -49,7 +54,8 @@ flowchart LR
 
 ## Documentation
 
-The full documentation is an [mdBook](https://rust-lang.github.io/mdBook/) in [`docs/`](docs/src/SUMMARY.md):
+Read it at **<https://bigg01.github.io/boxvm/>**. It is an [mdBook](https://rust-lang.github.io/mdBook/)
+in [`docs/`](docs/src/SUMMARY.md); to serve it locally:
 
 ```console
 $ make docs-serve
@@ -67,3 +73,12 @@ $ make            # list all targets
 $ make install    # build and install to ~/.local/bin
 $ make check      # lint, unit tests, tests with real VMs, docs
 ```
+
+To release, set the version in `Cargo.toml`, commit, and push a matching tag:
+
+```console
+$ git tag v0.1.0 && git push origin v0.1.0
+```
+
+GitHub Actions then runs every check and publishes the Linux binary and the
+Kubernetes image.

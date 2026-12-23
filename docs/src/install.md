@@ -14,11 +14,18 @@ boxvm needs an x86-64 Linux machine with KVM.
    $ sudo usermod -aG kvm $USER
    ```
 
-3. Build boxvm and install it to `~/.local/bin`. [rustup](https://rustup.rs) picks the right toolchain by itself:
+3. Download `boxvm-VERSION-linux-x86_64.tar.gz` and `SHA256SUMS` from the
+   [latest release](https://github.com/bigg01/boxvm/releases/latest), then check
+   the download and install it:
 
    ```console
-   $ make install
+   $ sha256sum -c --ignore-missing SHA256SUMS
+   $ tar xzf boxvm-*-linux-x86_64.tar.gz
+   $ install -Dm755 boxvm-*-linux-x86_64/boxvm ~/.local/bin/boxvm
    ```
+
+   To build it from source instead, run `make install`. [rustup](https://rustup.rs)
+   picks the right toolchain by itself.
 
 The first sandbox downloads a guest kernel. To do that now, or to update the
 kernel later, run `boxvm setup`.

@@ -1,0 +1,44 @@
+{
+  "name": "boxvm",
+  "version": "0.1.0",
+  "description": "Run agent code in isolated boxvm microVMs",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "files": ["dist"],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./ai-sdk": { "types": "./dist/ai-sdk.d.ts", "default": "./dist/ai-sdk.js" },
+    "./langchain": { "types": "./dist/langchain.d.ts", "default": "./dist/langchain.js" },
+    "./openai-agents": { "types": "./dist/openai-agents.d.ts", "default": "./dist/openai-agents.js" },
+    "./claude-agent-sdk": { "types": "./dist/claude-agent-sdk.d.ts", "default": "./dist/claude-agent-sdk.js" }
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepare": "tsc",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "peerDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "*",
+    "@langchain/core": ">=1",
+    "@openai/agents": "*",
+    "ai": ">=6",
+    "zod": ">=4"
+  },
+  "peerDependenciesMeta": {
+    "@anthropic-ai/claude-agent-sdk": { "optional": true },
+    "@langchain/core": { "optional": true },
+    "@openai/agents": { "optional": true },
+    "ai": { "optional": true },
+    "zod": { "optional": true }
+  },
+  "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.357",
+    "@langchain/core": "^1.5.7",
+    "@openai/agents": "^0.25.0",
+    "@types/node": "^24.0.0",
+    "ai": "^7.1.18",
+    "typescript": "^7.1.2",
+    "zod": "^4.6.7"
+  }
+}

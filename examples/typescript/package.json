@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node main.ts" },
+  "dependencies": { "boxvm": "file:../../sdk/typescript" }
+}

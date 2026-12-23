@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call: # release.yml runs the same checks and ships the binary built here
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  BIN: target/x86_64-unknown-linux-musl/release/boxvm
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install && rustup component add clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+      - run: make lint
+      - name: Check the workflows
+        env: { VERSION: 1.7.12 }
+        run: |
+          base=https://github.com/rhysd/actionlint/releases/download/v$VERSION
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/actionlint_${VERSION}_linux_amd64.tar.gz"
+          curl -fsSL "$base/actionlint_${VERSION}_checksums.txt" | grep linux_amd64 | sha256sum -c -
+          tar xzf "actionlint_${VERSION}_linux_amd64.tar.gz" actionlint
+          cd "$GITHUB_WORKSPACE" && "$RUNNER_TEMP/actionlint"
+
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+      - run: make unit
+      - run: pipx run pytest -q test_mdtable.py
+
+  advisories: # known vulnerabilities in the dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with: { command: check advisories }
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { save-if: "${{ github.ref == 'refs/heads/main' }}" }
+      - run: cargo build --release --locked
+      - name: Check that the binary is static # it is also the guest's init
+        run: |
+          file "$BIN" | tee /dev/stderr | grep -qE 'static-pie linked|statically linked'
+          "$BIN" --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boxvm-linux-x86_64
+          path: ${{ env.BIN }}
+          if-no-files-found: error
+          retention-days: 14
+
+  e2e: # real VMs; hosted Linux runners have /dev/kvm
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: boxvm-linux-x86_64
+          path: target/x86_64-unknown-linux-musl/release
+      - name: Install QEMU and helpers
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends \
+            qemu-system-x86 qemu-utils virtiofsd bubblewrap podman uidmap e2fsprogs
+      - name: Give the runner user KVM, vsock and user namespaces
+        run: |
+          sudo modprobe vhost_vsock || {
+            sudo apt-get install -qy "linux-modules-extra-$(uname -r)"
+            sudo modprobe vhost_vsock
+          }
+          sudo chmod 666 /dev/kvm /dev/vhost-vsock
+          # Ubuntu 24.04 blocks these for unprivileged programs, and bubblewrap needs them.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Fetch the kernel and images # scenarios run in parallel and have short timeouts
+        run: |
+          chmod +x "$BIN"
+          "$BIN" setup
+          podman pull -q docker.io/library/alpine:3.22 docker.io/library/buildpack-deps:trixie-scm
+      - run: tests/e2e.sh
+
+  image:
+    if: github.ref_type != 'tag' # the release builds and pushes it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: make image

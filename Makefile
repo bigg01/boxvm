@@ -4,10 +4,11 @@ PREFIX  ?= $(HOME)/.local
 # Set this to a registry your cluster can pull from, e.g. registry.example.com/boxvm:0.1.0
 IMAGE   ?= localhost/boxvm:$(VERSION)
 export PROMPT
+PYTHON  ?= python3
 LISTEN  ?= 127.0.0.1:7777
 
 .DEFAULT_GOAL := help
-.PHONY: help build install uninstall serve check lint unit e2e test-k8s example ask docs docs-serve image push deploy clean
+.PHONY: help build install uninstall serve check lint unit e2e test-k8s example ask test-sdk test-examples docs docs-serve image push deploy clean
 
 help: ## Show this help
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -35,6 +36,19 @@ unit: ## Run unit tests
 
 e2e: build ## Test real VMs; needs KVM, podman and internet access
 	tests/e2e.sh
+
+test-sdk: build ## Test both SDKs with real VMs; uses PYTHON
+	@$(MAKE) --no-print-directory -j2 --output-sync=target test-sdk-python test-sdk-typescript
+
+.PHONY: test-sdk-python test-sdk-typescript
+test-sdk-python:
+	cd sdk/python && PATH="$(CURDIR)/$(dir $(BIN)):$$PATH" $(PYTHON) -m unittest discover -s tests
+
+test-sdk-typescript:
+	cd sdk/typescript && npm install --no-audit --no-fund --silent && PATH="$(CURDIR)/$(dir $(BIN)):$$PATH" npm test
+
+test-examples: build ## Run the examples in all languages
+	PYTHON="$(PYTHON)" tests/examples.sh
 
 test-k8s: build ## Test on the current kubectl context; installs into namespace boxvm
 	BOXVM_RUNNER_IMAGE=localhost/boxvm:$(VERSION) tests/k8s.sh

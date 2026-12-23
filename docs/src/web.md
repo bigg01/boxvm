@@ -8,7 +8,12 @@ boxvm web UI: http://127.0.0.1:7777/#token=…
 ![A sandbox with its terminal, network rules and connection log](images/web-ui.png)
 
 Open the printed link. You can create sandboxes, use a terminal, edit network
-rules and watch connections. A denied connection has an **Allow** button.
+rules and watch connections. A connection that no rule allows has an **Allow** button.
+
+Here `example.com` is allowed and `containerize.ch` is blocked by a **Deny** rule.
+The connection fails in the terminal, and the list shows why:
+
+![The terminal and connection log after a blocked request to containerize.ch](images/web-ui-blocked.png)
 
 > The token gives full control: its holder can create a sandbox that shares any
 > of your files. Keep the server on `127.0.0.1`. For access from elsewhere, use
