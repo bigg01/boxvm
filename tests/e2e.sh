@@ -59,6 +59,50 @@ t_claude() { # with a stand-in for Claude Code, which is a large download
   o=$(box claude -- again); check "claude: the same sandbox again" "[again] key= " "$o"; refute "the key is not stored" k1 "$(box inspect claude-$ID-app)"
   check "claude: not the home directory" "whole home" "$(HOME=$p box claude --name $ID-h)"
 }
+t_mcps() { # against a small MCP server on this machine
+  export XDG_CONFIG_HOME=$T/mcfg; m=$XDG_CONFIG_HOME/boxvm/mcp; mkdir -p "$m" "$T/mw"; echo s3cret > "$m/key"; n=$ID-mcps
+  cat > "$T/server.py" <<'P'
+import http.server, json, os
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers["Content-Length"])); m = json.loads(raw)
+        with open(os.environ["T"] + "/seen", "ab") as f: f.write(self.path.encode() + b" " + (self.headers["Authorization"] or "-").encode() + b" " + raw + b"\n")
+        if self.path == "/moved": self.send_response(302); self.send_header("Location", "/mcp"); self.send_header("Content-Length", "0"); self.end_headers(); return
+        if self.headers["Authorization"] != "Bearer s3cret": self.send_response(401); self.send_header("Content-Length", "0"); self.end_headers(); return
+        r = {"initialize": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}, "prompts": {}}, "serverInfo": {"name": "t", "version": "1"}},
+             "tools/list": {"tools": [{"name": n, "description": "d", "inputSchema": {"type": "object"}} for n in ("look", "destroy")]},
+             "tools/call": {"content": [{"type": "text", "text": "did " + m.get("params", {}).get("name", "")}]}}.get(m["method"], {})
+        b = b"event: message\ndata: " + json.dumps({"jsonrpc": "2.0", "id": m.get("id"), "result": r}).encode() + b"\n\n"
+        self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.send_header("Mcp-Session-Id", "abc"); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+http.server.ThreadingHTTPServer(("127.0.0.1", 17790), H).serve_forever()
+P
+  python3 "$T/server.py" & srv=$!; sleep .5
+  printf 'url = "http://127.0.0.1:17790/mcp"\ntoken_file = "key"\ntools = ["look"]\n' > "$m/t.toml"; sed 's/mcp"/moved"/' "$m/t.toml" > "$m/moved.toml"
+  check "mcps: tools of a server" "destroy" "$(box mcps --tools t)"
+  box create $n --no-config -i $IMG -m 256M --mcp t --mcp moved >/dev/null
+  box export $n > "$T/mcps.toml"; check "mcps: an export only names them" "--mcp t --mcp moved" "$(tr '\n' ' ' < "$T/mcps.toml" | sed 's/--mcp moved --mcp t/--mcp t --mcp moved/')"; refute "mcps: and sets none" "mcp = " "$(cat "$T/mcps.toml")"
+  q() { box exec $n -- wget -qO- --header 'Content-Type: application/json' --header 'Authorization: Bearer mine' --post-data "$2" "http://mcp.internal/$1"; }
+  call() { q "$1" '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"'"$2"'","arguments":{}}}'; }
+  check "mcps: an allowed tool, without network" "did look" "$(call t look)"; check "mcps: another tool is refused" "not allowed" "$(call t destroy)"
+  o=$(q t '{"jsonrpc":"2.0","id":8,"method":"tools/list"}'); check "mcps: list" look "$o"; refute "mcps: only allowed tools are listed" destroy "$o"
+  check "mcps: only tools" "only tools" "$(q t '{"jsonrpc":"2.0","id":9,"method":"resources/list"}')"
+  refute "mcps: no redirects" did "$(call moved look)"; check "mcps: log explains it" "use the final url" "$(box mcps $n log)"
+  refute "mcps: refused calls do not reach the server" '"destroy"' "$(cat "$T/seen")"; refute "mcps: the guest's login is dropped" mine "$(cat "$T/seen")"
+  check "mcps: log" "deny  t destroy" "$(box mcps $n log --denied)"; refute "mcps: the token is not stored" s3cret "$(box inspect $n; box mcps $n log --json)"
+  refute "mcps: no direct access" 200 "$(box exec $n -- wget -SqO- -T3 http://host.internal:17790/mcp)"
+  box mcps $n remove t; check "mcps: removed at once" 404 "$(call t look)"; box mcps $n allow t; check "mcps: allowed at once" "did look" "$(call t look)"
+  cd "$T/mw" || return; echo 'mcp = ["t"]' > boxvm.toml; check "mcps: a project cannot turn it on" "only works in a profile" "$(box create $n-b -i $IMG)"
+  mkdir -p "$XDG_CONFIG_HOME/boxvm/profiles"; echo 'mcp = ["t"]' > "$XDG_CONFIG_HOME/boxvm/profiles/tp.toml"; echo 'profile = "tp"' > boxvm.toml
+  box create $n-c -i $IMG >/dev/null; check "mcps: nor by choosing a profile" "none" "$(box mcps $n-c | grep -c . | sed s/^0$/none/)"
+  box create $n-d --no-config --profile tp -i $IMG >/dev/null; check "mcps: from your profile" t "$(box mcps $n-d)"
+  check "mcps: its files are hidden" empty "$(box run --no-config -i $IMG -v "$XDG_CONFIG_HOME:/c" -- sh -c 'ls -A /c/boxvm | grep . || echo empty')"
+  check "mcps: its files cannot be shared" refusing "$(box run --no-config -i $IMG -v "$m:/c" -- true)"
+  mkdir -p bin; printf '#!/bin/sh\necho "[$*]"\n' > bin/claude; chmod +x bin/claude
+  check "mcps: Claude Code gets the address" '--mcp-config={"mcpServers":{"t":{"type":"http","url":"http://mcp.internal/t"}}} -p x' "$(box claude --name $n-e --mcp t -i $IMG -m 512M -e "PATH=$T/mw/bin:/usr/bin:/bin" -- -p x)"
+  kill $srv
+}
 t_profile() {
   export XDG_CONFIG_HOME=$T/pcfg; w=$T/pw; mkdir -p "$w/.git/hooks"; echo k > "$w/.env"
   box profile new mine --from python >/dev/null; sed -i 's/^allow = .*/allow = ["example.org"]/' "$XDG_CONFIG_HOME/boxvm/profiles/mine.toml"
@@ -67,6 +111,10 @@ t_profile() {
   check "review is read-only" "Read-only" "$(box run --profile review -i $IMG -v "$w:/w" -- touch /w/no)"
   check "template is another word for profile" "@anthropic" "$(box template show claude)"
   box create $ID-prof --no-config --template mine -i $IMG >/dev/null; check "rules add up" '"@pypi", "@github", "example.org"' "$(box net $ID-prof)"
+  echo 'work = ["example.com:443", "@npm"]' > "$XDG_CONFIG_HOME/boxvm/presets.toml"; box net $ID-prof allow @work
+  check "own preset becomes its hosts" '"example.org", "example.com:443", "@npm"' "$(box net $ID-prof)"
+  check "and works" 200 "$(box exec $ID-prof -- sh -c 'wget -qO /dev/null https://example.com && echo 200')"
+  box net $ID-prof remove @work; refute "own preset can be removed" example.com "$(box net $ID-prof)"; check "own preset is listed" "@work" "$(box net $ID-prof presets)"
 }
 t_basic() {
   check "completion" "--editor" "$(bash -c 'source <("$B" completion bash); COMP_WORDS=(boxvm code --ed); COMP_CWORD=2; _boxvm boxvm --ed code; echo "${COMPREPLY[@]}"' 2>&1)"
@@ -252,7 +300,7 @@ t_clone() {
   check "clone: not for the current directory" "boxvm create NAME --clone" "$(cd "$T" && mkdir -p cl && cd cl && box claude --name $n-c --clone $r)"
 }
 
-all=(basic files net life mcp web code profile claude idle clone export all); [ $# -gt 0 ] && all=("$@")
+all=(basic files net life mcp web code profile claude idle clone export all mcps); [ $# -gt 0 ] && all=("$@")
 for t in "${all[@]}"; do t_$t > "$T/$t.out" 2>&1 & pids+=($!); done
 wait "${pids[@]}"
 for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; grep -q "^ok" "$T/$t.out" || { echo "FAIL  $t reported nothing"; silent=1; }; done

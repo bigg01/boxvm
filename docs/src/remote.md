@@ -22,7 +22,7 @@ The machine needs an x86-64 CPU and `/dev/kvm`. Many cloud servers do not offer 
 | Hetzner dedicated | `host add`, or `host create -p hetzner` | Servers you already ordered |
 | Hetzner Cloud | | **Does not work**: [no nested virtualization](https://docs.hetzner.com/cloud/servers/faq/) |
 | Proxmox VE | `host create -p proxmox` | Nodes that allow nested virtualization |
-| Amazon EC2 | `host create -p aws` | [c8i, m8i and r8i](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nested-virtualization.html) |
+| Amazon EC2 | `host create -p aws` | [Intel types of generation 7 and 8, such as m8i and m7i](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/amazon-ec2-nested-virtualization.html) |
 | Google Compute Engine | `host create -p gcp` | [Most Intel types, not e2](https://docs.cloud.google.com/compute/docs/instances/nested-virtualization/overview) |
 | Microsoft Azure | `host create -p azure` | [Dsv5](https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/general-purpose/dsv5-series) and similar |
 
@@ -40,7 +40,9 @@ QEMU, podman and the other packages, copies the `boxvm` you are running, and
 - on Ubuntu, allows unprivileged user namespaces, which bubblewrap needs.
 
 To run these steps as a script or by hand, or without giving boxvm root, see
-[Prepare a remote machine](prepare-machine.md).
+[Prepare a remote machine](prepare-machine.md). To create the VM yourself, there are guides
+for [Proxmox](prepare-proxmox.md), [Google Cloud](prepare-gcp.md), [AWS](prepare-aws.md) and
+[Azure](prepare-azure.md), and [OpenTofu examples](opentofu.md) for all four.
 
 ## Create a machine
 

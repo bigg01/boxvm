@@ -100,6 +100,8 @@ run `loginctl enable-linger` once.
 | `~/.local/share/boxvm/kernel/` | The guest kernel |
 | `~/.local/share/boxvm/web-token` | Token of the web UI |
 | `~/.config/boxvm/profiles/` | Your own [profiles](profiles.md) |
+| `~/.config/boxvm/mcp/` | Your [MCP plugins](mcp-plugins.md) |
+| `~/.config/boxvm/presets.toml` | Your own [network presets](network.md#your-own-presets) |
 | `$XDG_RUNTIME_DIR/boxvm/` | Sockets of running sandboxes |
 
 In the directory of a sandbox:
@@ -109,6 +111,7 @@ In the directory of a sandbox:
 | `sandbox.json` | What `inspect` shows, including variables you set with `-e` |
 | `disk.qcow2` | Changes since the image; grows as the sandbox writes |
 | `net.log` | What `boxvm net NAME log` shows |
+| `mcp.log` | What `boxvm mcps NAME log` shows |
 | `console.log` | Kernel messages, also `boxvm console NAME` |
 | `daemon.log` | Errors of boxvm itself |
 

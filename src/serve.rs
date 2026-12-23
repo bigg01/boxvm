@@ -228,7 +228,7 @@ async fn remove_host(State(a): S, Path(n): Path<String>) -> R<Value> {
 }
 
 async fn info(O(ops): O) -> Json<Value> {
-    let presets: Vec<_> = crate::policy::PRESETS.iter().map(|(n, h)| json!({"name": n, "hosts": h})).collect();
+    let presets: Vec<_> = crate::preset::all().unwrap_or_default().iter().map(|(n, h)| json!({"name": n, "hosts": h})).collect();
     Json(json!({"version": env!("CARGO_PKG_VERSION"), "author": env!("CARGO_PKG_AUTHORS"), "backend": match &ops.cluster { None => "local", Some(p) if p.is_k8s() => "kubernetes", Some(_) => "host" },
         "default_image": crate::config::DEFAULT_IMAGE, "presets": presets, "profiles": crate::profile::all().unwrap_or_default()}))
 }

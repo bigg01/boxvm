@@ -4,7 +4,7 @@
 use crate::config::{private_dir, runtime_dir, sandbox_dir, Port, Sandbox};
 use crate::policy::{self, Sni};
 use crate::proto::{self, BootConfig, Ctl, FromGuest, GuestMount, Hello, Sample, Stats, ToGuest, SAMPLE_SECS};
-use crate::{setup, vmm};
+use crate::{gateway, setup, vmm};
 use anyhow::{bail, Context, Result};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
@@ -61,6 +61,7 @@ struct Daemon {
     waiting: Mutex<HashMap<u64, oneshot::Sender<VsockStream>>>,
     next_id: AtomicU64,
     net_log: Mutex<CappedLog>,
+    mcp_log: Mutex<CappedLog>,
     /// Caps what a guest can make the host hold open.
     slots: Arc<Semaphore>,
     stop: mpsc::Sender<()>,
@@ -315,6 +316,7 @@ async fn serve(name: &str) -> Result<()> {
         waiting: Default::default(),
         next_id: AtomicU64::new(1),
         net_log: Mutex::new(CappedLog::open(dir.join("net.log"), 8 << 20)?),
+        mcp_log: Mutex::new(CappedLog::open(dir.join("mcp.log"), 8 << 20)?),
         slots: Arc::new(Semaphore::new(2048)),
         stop: stop_tx,
         active: Mutex::new(Instant::now()),
@@ -456,6 +458,14 @@ impl Daemon {
         });
         self.net_log.lock().unwrap().write(format!("{line}\n").as_bytes());
     }
+
+    fn log_mcp(&self, plugin: &str, tool: &str, allowed: bool, reason: Option<&str>) {
+        let line = serde_json::json!({
+            "time": humantime(), "verdict": if allowed { "allow" } else { "deny" },
+            "plugin": plugin, "tool": tool, "reason": reason,
+        });
+        self.mcp_log.lock().unwrap().write(format!("{line}\n").as_bytes());
+    }
 }
 
 fn humantime() -> String {
@@ -543,6 +553,10 @@ async fn from_guest(d: Arc<Daemon>, mut s: VsockStream) -> Result<()> {
         Hello::Tcp { host, port } => {
             // Untrusted text: bound it before it reaches the log.
             let host: String = host.chars().take(253).collect();
+            // Not a network connection, so the network rules do not matter here.
+            if port == 80 && policy::normalize(&host).is_ok_and(|h| h == gateway::HOST) {
+                return mcp(&d, s).await;
+            }
             match connect(&d, &host, port).await {
                 Ok(c) => relay(&d, &host, port, s, c).await,
                 Err((ip, e)) => {
@@ -552,6 +566,13 @@ async fn from_guest(d: Arc<Daemon>, mut s: VsockStream) -> Result<()> {
             }
         }
     }
+}
+
+async fn mcp(d: &Daemon, guest: VsockStream) -> Result<()> {
+    let answer = hyper::service::service_fn(async |r| {
+        Ok::<_, std::convert::Infallible>(gateway::handle(&d.name, r, |plugin, tool, ok, reason| d.log_mcp(plugin, tool, ok, reason)).await)
+    });
+    Ok(hyper::server::conn::http1::Builder::new().serve_connection(hyper_util::rt::TokioIo::new(Watched(guest, d)), answer).await?)
 }
 
 type Denied = (Option<IpAddr>, String);

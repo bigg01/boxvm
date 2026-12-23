@@ -137,7 +137,7 @@ To release, set the version in `Cargo.toml`, `sdk/python/pyproject.toml`,
 commit, and push a matching tag:
 
 ```console
-$ git tag v0.6.0 && git push origin v0.6.0
+$ git tag v0.7.0 && git push origin v0.7.0
 ```
 
 GitHub Actions then runs the checks and publishes the Linux binary, both SDKs and

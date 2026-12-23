@@ -56,6 +56,9 @@ pub struct FileConfig {
     pub depth: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clone_dir: Option<String>,
+    /// MCP plugins. Only from a template, never from a project.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<String>,
     pub network: NetConfig,
 }
 
@@ -89,7 +92,7 @@ impl FileConfig {
         for (a, b) in [(&mut self.image, top.image), (&mut self.memory, top.memory), (&mut self.disk, top.disk), (&mut self.user, top.user), (&mut self.workdir, top.workdir), (&mut self.idle_timeout, top.idle_timeout)] {
             *a = b.or(a.take());
         }
-        for (a, b) in [(&mut self.mounts, top.mounts), (&mut self.hide, top.hide), (&mut self.protect, top.protect), (&mut self.ports, top.ports),
+        for (a, b) in [(&mut self.mounts, top.mounts), (&mut self.hide, top.hide), (&mut self.protect, top.protect), (&mut self.ports, top.ports), (&mut self.mcp, top.mcp),
             (&mut self.network.allow, top.network.allow), (&mut self.network.deny, top.network.deny)] {
             add(a, b);
         }
@@ -157,6 +160,10 @@ pub fn export(s: &Sandbox, with_env: bool) -> Result<String> {
     } else if !with_env && !own.is_empty() {
         head += &format!("# Left out, because their values may be secret: {}. Set them with -e.\n", own.join(", ").escape_debug());
     }
+    if !s.mcp.is_empty() {
+        // A settings file cannot turn them on, because it may come from somebody else.
+        head += &format!("# MCP plugins are not set here. Add them with:{}\n", s.mcp.iter().map(|m| format!(" --mcp {m}")).collect::<String>());
+    }
     Ok(format!("{head}\n{}", toml::to_string_pretty(&f)?))
 }
 
@@ -186,6 +193,9 @@ pub struct Sandbox {
     pub own_env: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clone: Option<crate::clone::Repo>,
+    /// MCP plugins it may use; see `gateway.rs`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<String>,
     pub network: Policy,
 }
 
@@ -396,7 +406,7 @@ pub fn attach_paths(mounts: &mut [Mount], hide: &[PathBuf], protect: &[PathBuf])
 pub fn guard_state(mounts: &mut [Mount], state: &Path) -> Result<()> {
     for m in mounts {
         if m.source.starts_with(state) {
-            bail!("refusing to mount boxvm's own state directory {}", state.display());
+            bail!("refusing to mount boxvm's own directory {}", state.display());
         }
         if let Ok(r) = state.strip_prefix(&m.source) {
             m.hide.push(r.to_path_buf());

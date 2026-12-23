@@ -35,6 +35,29 @@ and later add and remove rules one by one.
 
 A preset is only a list of hosts. `boxvm net NAME presets` prints it.
 
+### Your own presets
+
+Write them in `~/.config/boxvm/presets.toml`, without the `@`:
+
+```toml
+work = ["git.example.com:443", "*.internal.example.com", "10.1.2.3:5432"]
+python-work = ["@pypi", "@work"]      # presets can contain other presets
+```
+
+Then use them like the others, also in [`boxvm.toml`](config.md#boxvmtoml) and
+[profiles](profiles.md):
+
+```console
+$ boxvm create dev -a @python-work
+$ boxvm net dev allow @work
+```
+
+- boxvm replaces your preset with its hosts when you add it, so `boxvm net dev` shows
+  the hosts. This also works with `--host` and `--k8s`.
+- If you change the file, existing sandboxes keep their rules. Add the preset again to
+  allow new hosts, and remove old hosts by name.
+- Built-in names are taken. To extend `@pypi`, include it in a preset of your own.
+
 ### How a connection is decided
 
 1. Does a deny rule match the name? Refused.

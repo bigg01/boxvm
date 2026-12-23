@@ -1,6 +1,6 @@
 [package]
 name = "boxvm"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 authors = ["Oliver Guggenbühl"]
@@ -21,6 +21,11 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", 
 tokio-vsock = "0.7"
 tar = { version = "0.4", default-features = false }
 toml = "1.2"
+hyper = { version = "1.13.1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+http-body-util = "0.1.5"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+rustls-native-certs = "0.8.5"
 
 [profile.release]
 strip = true
