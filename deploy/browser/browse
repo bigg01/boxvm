@@ -1,0 +1,5 @@
+#!/bin/bash
+# Opens addresses in the browser on the screen: browse https://example.com
+boxvm-screen --start || exit
+for _ in $(seq 50); do [ -e ~/.config/chromium/SingletonLock ] || [ -L ~/.config/chromium/SingletonLock ] && break; sleep .2; done
+exec chromium "$@" >/dev/null 2>&1

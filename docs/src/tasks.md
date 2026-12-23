@@ -93,6 +93,53 @@ connected
 The same works for a service that runs on your machine, such as a local model
 server: `-a host.internal:11434`.
 
+## Start with a git repository
+
+```console
+$ boxvm create app --clone owner/repo               # on GitHub
+$ boxvm create app --clone https://gitlab.com/group/project --branch v2 --depth 1
+$ boxvm shell app                                   # opens in /work/project
+```
+
+`boxvm run` takes the same options, to try something and throw it away:
+
+```console
+$ boxvm run -i node:24 -a @npm --clone owner/repo -- sh -c 'npm ci && npm test'
+```
+
+- git runs in the sandbox, so nothing from the repository reaches your machine.
+- The host of the repository is allowed, and stays allowed. To close it again:
+  `boxvm net app remove github.com:443`. Submodules and large files (LFS) may need more hosts.
+- The image needs git. The default image has it, and so do `node:24`, `python:3.13` and
+  `golang:1`, but not their `slim` and `alpine` variants.
+- If cloning fails, the sandbox is deleted again.
+
+The web UI has fields for the repository and branch, and in the terminal UI you type the
+options after the name.
+
+## Create the same sandbox again
+
+```console
+$ boxvm export app > app.toml
+$ boxvm create app2 -c app.toml
+```
+
+In the web UI, press **Export** next to **Settings**, and choose the file as **Settings file**
+for a new sandbox. The file is a normal [`boxvm.toml`](config.md#boxvmtoml), so you can edit it
+or put it in a project.
+
+It has the image, size, network rules, shared directories, ports and git repository, but not
+the disk: installed programs and files are not copied. Variables you set with `-e` are only
+named, because their values are often secret; `--with-env` includes them.
+
+## Export the connection log
+
+```console
+$ boxvm net app log --json > connections.jsonl
+```
+
+The web UI has it as **CSV**, for a spreadsheet, and as **JSON**.
+
 ## Work with a private repository
 
 Clone it on your machine and share the directory. The sandbox can then work on the

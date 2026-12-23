@@ -138,6 +138,11 @@ class Boxvm:
         user: str | None = None,
         workdir: str | None = None,
         idle_timeout: str | None = None,
+        clone: str | None = None,
+        branch: str | None = None,
+        depth: int | None = None,
+        clone_dir: str | None = None,
+        config: str | None = None,
     ) -> Sandbox:
         """Create and start a sandbox. As a context manager, it deletes itself.
 
@@ -145,10 +150,15 @@ class Boxvm:
         without ``allow``, for example ``["@pypi", "api.example.com:443"]``.
         The sandbox stops after 15 minutes without activity, or ``idle_timeout``
         such as ``"2h"`` or ``"never"``, and starts again when it is used.
+        ``clone`` starts it with a git repository in ``/work``, such as
+        ``"owner/repo"`` on GitHub, and allows its host.
+        ``config`` is the text of a ``boxvm.toml``, for example from
+        :meth:`Sandbox.export`; other options are added to it or win.
         """
         name = name or f"sdk-{secrets.token_hex(6)}"
         spec = {
             "name": name, "profile": profile, "image": image, "cpus": cpus, "memory": memory, "disk": disk, "user": user, "workdir": workdir, "idle_timeout": idle_timeout,
+            "clone": clone, "branch": branch, "depth": depth, "clone_dir": clone_dir, "config": config,
             "allow": list(allow), "deny": list(deny), "mounts": list(mounts), "hide": list(hide),
             "protect": list(protect), "ports": list(ports), "env": dict(env or {}),
         }
@@ -233,6 +243,10 @@ class Sandbox:
     def network_log(self) -> list[dict[str, Any]]:
         """Recent connection attempts, oldest first, with verdict and reason."""
         return json.loads(self._call("GET", "/net/log"))
+
+    def export(self) -> str:
+        """The settings as a ``boxvm.toml``, for ``create(config=…)``. Has no values of variables."""
+        return json.loads(self._call("GET", "/export"))["config"]
 
     def start(self) -> None:
         self._call("POST", "/start")

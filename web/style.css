@@ -68,12 +68,20 @@ main { min-width: 0; min-height: 0; }
 .actions { display: flex; gap: 8px; justify-content: flex-end; }
 .panes { display: grid; grid-template-columns: minmax(0, 1fr) 350px; min-height: 0; border-top: 1px solid var(--line); }
 .pane { min-width: 0; min-height: 0; }
-#terminal { background: #101413; color: #dfe6e3; padding: 10px; position: relative; }
-#term { height: 100%; }
+#terminal { background: #101413; color: #dfe6e3; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+#stage { flex: 1; min-height: 0; position: relative; }
+#term, #screen { height: 100%; }
+#views { display: flex; gap: 6px; }
+#views span { flex: 1; }
+#views button, #term-note button { background: transparent; color: inherit; border-color: #3b4642; padding: 3px 10px; font-size: 13px; }
+#views button[aria-pressed="true"] { background: #2a3431; }
+#term-note { justify-items: center; gap: 10px; }
 #term-note { position: absolute; inset: 0; display: grid; place-content: center; }
 #term-note:empty { display: none; }
 #network { border-left: 1px solid var(--line); padding: 14px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
 .row { display: flex; gap: 6px; align-items: center; }
+.head :is(h2, h3) { flex: 1; }
+.head button { padding: 2px 8px; font-size: 13px; }
 label.row { justify-content: space-between; }
 #size { display: grid; gap: 8px; margin-bottom: 8px; }
 #size input { flex: none; width: 110px; }
@@ -113,6 +121,10 @@ dialog small { font-weight: 400; }
 #machines { width: min(560px, calc(100vw - 24px)); }
 dialog input, dialog select, dialog textarea { width: 100%; font-weight: 400; resize: vertical; }
 .cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+#all-names { max-height: 30dvh; overflow: auto; padding-left: 20px; font: 13px/1.6 var(--mono); }
+#all-word[hidden] { display: none; }
+.wide { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.wide small { grid-column: 1 / -1; margin-top: -6px; }
 .error:empty { display: none; }
 #toast { position: fixed; bottom: 16px; left: 50%; translate: -50%; max-width: min(620px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--bad); border-radius: 8px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 

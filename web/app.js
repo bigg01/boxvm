@@ -171,6 +171,8 @@ function render() {
   $('empty').hidden = !!b || boxes.length > 0;
   $('all').hidden = !!b || !boxes.length;
   $('overview').hidden = !boxes.length;
+  $('stop-all').disabled = !boxes.some((b) => b.status !== 'stopped' && !busy.has(b.name));
+  $('delete-all').disabled = boxes.every((b) => busy.has(b.name));
   $('overview').setAttribute('aria-current', String(!b));
   if (b?.status !== 'running') $('usage').hidden = true;
   $('detail').hidden = !b;
@@ -197,10 +199,18 @@ function render() {
     const notes = [m.read_only && 'read-only', m.hide.length && `${m.hide.length} hidden`, m.protect.length && `${m.protect.length} protected`].filter(Boolean);
     return el('div', {}, el('code', { textContent: m.source + (m.target === m.source ? '' : ' → ' + m.target) }), notes.length ? ' ' : '', el('small', { textContent: notes.join(', ') }));
   }));
-  if (on && !term && !busy.has(b.name)) openTerminal(b.name);
+  const seen = view(b);
+  $('views').hidden = !on || !b.screen;
+  for (const v of ['term', 'screen']) $(v).hidden = seen !== v;
+  for (const v of $('views').querySelectorAll('[data-view]')) v.setAttribute('aria-pressed', String(v.dataset.view === seen));
+  $('screen-paste').hidden = $('screen-copy').hidden = seen !== 'screen';
+  if (on && !busy.has(b.name)) {
+    if (seen === 'screen') { if (!screenOf) openScreen(b.name); }
+    else if (!term) openTerminal(b.name);
+  }
   if (!on) {
     closeTerminal();
-    $('term-note').textContent = b.status === 'stopped' ? 'Start the sandbox to open a terminal' : `Sandbox is ${b.status}…`;
+    $('term-note').textContent = b.status === 'stopped' ? `Start the sandbox to open ${b.screen ? 'its browser' : 'a terminal'}` : `Sandbox is ${b.status}…`;
   }
 }
 
@@ -215,7 +225,72 @@ function select(name) {
   loadUsage().catch(toast);
 }
 
+const views = new Map(); // the view chosen for a sandbox with a screen
+const view = (b) => (b.screen ? views.get(b.name) || 'screen' : 'term');
+let screenOf = null; // the connection to the screen of the chosen sandbox
+
+function closeScreen() {
+  const s = screenOf;
+  screenOf = null;
+  s?.rfb?.disconnect();
+  s?.ws?.close();
+  $('screen').replaceChildren();
+  $('screen-copy').disabled = true;
+}
+
+async function openScreen(name) {
+  const me = (screenOf = {}), note = $('term-note');
+  note.textContent = 'Starting the browser…';
+  const { default: RFB } = await import('/novnc.js');
+  if (screenOf !== me) return;
+  const ws = (me.ws = new WebSocket(socket('screen', name)));
+  ws.binaryType = 'arraybuffer';
+  ws.addEventListener('close', (e) => {
+    if (screenOf !== me) return;
+    closeScreen();
+    screenOf = me; // so that it does not start again by itself
+    const again = el('button', { textContent: 'Open again', onclick: () => { screenOf = null; render(); } });
+    if (view(box()) === 'screen') note.replaceChildren(el('span', { textContent: e.reason || 'The connection to the screen ended' }), again);
+  });
+  ws.onopen = () => {
+    ws.send(sessionStorage.token || '');
+    const rfb = (me.rfb = new RFB($('screen'), ws));
+    rfb.scaleViewport = rfb.resizeSession = true;
+    rfb.background = '#101413';
+    rfb.addEventListener('connect', () => { if (screenOf === me) { note.textContent = ''; rfb.focus(); } });
+    // The sandbox may not touch the clipboard by itself, so this waits for the button.
+    rfb.addEventListener('clipboard', (e) => { me.copied = e.detail.text; $('screen-copy').disabled = !me.copied; });
+  };
+}
+
+for (const v of $('views').querySelectorAll('[data-view]')) v.onclick = () => {
+  views.set(current, v.dataset.view);
+  $('term-note').textContent = '';
+  if (screenOf && !screenOf.rfb) screenOf = null;
+  render();
+  (v.dataset.view === 'screen' ? screenOf?.rfb : term?.x)?.focus();
+};
+$('screen-copy').onclick = () => navigator.clipboard?.writeText(screenOf.copied).catch(toast);
+$('screen-paste').onclick = async () => {
+  try {
+    if (!navigator.clipboard?.readText) throw new Error('Your browser gives the clipboard only to pages on localhost or with https');
+    const text = await navigator.clipboard.readText(), rfb = screenOf?.rfb;
+    if (!rfb || !text) return;
+    rfb.clipboardPasteFrom(text);
+    rfb.focus();
+    rfb.sendKey(0xffe3, 'ControlLeft', true);
+    rfb.sendKey(0x76, 'KeyV');
+    rfb.sendKey(0xffe3, 'ControlLeft', false);
+  } catch (e) { toast(e); }
+};
+const socket = (kind, name) => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/${kind}/${encodeURIComponent(name)}${place && '?host=' + encodeURIComponent(place)}`;
+
 function closeTerminal() {
+  closeScreen();
+  endTerminal();
+}
+
+function endTerminal() {
   if (!term) return;
   const t = term;
   term = null;
@@ -231,7 +306,7 @@ function openTerminal(name) {
   x.loadAddon(fit);
   x.open($('term'));
   fit.fit();
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/${encodeURIComponent(name)}${place && '?host=' + encodeURIComponent(place)}`);
+  const ws = new WebSocket(socket('ws', name));
   ws.binaryType = 'arraybuffer';
   const enc = new TextEncoder();
   const resize = () => ws.readyState === 1 && ws.send(`${x.rows},${x.cols}`);
@@ -245,7 +320,7 @@ function openTerminal(name) {
   ws.onclose = () => {
     if (term !== me) return;
     x.write('\r\n\x1b[2mSession ended. Press Enter for a new one.\x1b[0m');
-    x.onData((d) => { if (d === '\r' && term === me) { closeTerminal(); render(); } });
+    x.onData((d) => { if (d === '\r' && term === me) { endTerminal(); render(); } });
   };
 }
 
@@ -290,6 +365,57 @@ async function act(name, fn) {
   await refresh().catch(toast);
 }
 
+// Only what the dialog lists is changed, not what somebody creates in the meantime.
+let chosen = null;
+function askAll(remove) {
+  const list = boxes.filter((b) => !busy.has(b.name) && (remove || b.status !== 'stopped')).map((b) => b.name), n = `${list.length} sandbox${list.length === 1 ? '' : 'es'}`;
+  if (!list.length) return;
+  chosen = { list, remove, at: place };
+  $('all-title').textContent = `${remove ? 'Delete' : 'Stop'} ${n}?`;
+  $('all-text').textContent = (place ? `On ${place}. ` : '') + (remove ? 'This also deletes everything on their disks, and cannot be undone. Shared directories stay.' : 'This ends their programs. The disks are kept.');
+  $('all-names').replaceChildren(...list.map((textContent) => el('li', { textContent })));
+  $('all-word').hidden = !remove;
+  $('all-go').textContent = `${remove ? 'Delete' : 'Stop'} ${n}`;
+  $('all-go').className = remove ? 'danger' : 'primary';
+  $('all-go').disabled = remove;
+  $('all-dialog').querySelector('form').reset();
+  $('all-dialog').showModal();
+}
+$('stop-all').onclick = () => askAll(false);
+$('delete-all').onclick = () => askAll(true);
+$('all-cancel').onclick = () => $('all-dialog').close();
+$('all-word').oninput = (e) => { $('all-go').disabled = e.target.value.trim().toLowerCase() !== 'delete'; };
+$('all-dialog').querySelector('form').onsubmit = async (e) => {
+  const { list, remove, at } = chosen;
+  if (remove && e.target.elements.word.value.trim().toLowerCase() !== 'delete') return e.preventDefault();
+  list.forEach((n) => busy.add(n));
+  render();
+  const done = await Promise.allSettled(list.map((n) => (remove ? api(`/sandboxes/${n}`, 'DELETE', undefined, at) : api(`/sandboxes/${n}/stop`, 'POST', undefined, at))));
+  list.forEach((n) => busy.delete(n));
+  const failed = done.flatMap((d, i) => (d.status === 'rejected' ? [`${list[i]}: ${d.reason.message}`] : []));
+  if (failed.length) toast(failed.join('\n'));
+  await refresh().catch(toast);
+  loadUsage().catch(toast);
+};
+
+function download(name, type, text) {
+  const a = el('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+// The sandbox chooses the names it connects to. A spreadsheet must not take one for a formula.
+const cell = (v) => `"${String(v ?? '').replace(/^[=+\-@\t\r]/, "'$&").replaceAll('"', '""')}"`;
+async function exportLog(kind) {
+  const name = current, log = await api(`/sandboxes/${name}/net/log?all=true`), keys = ['time', 'verdict', 'host', 'port', 'ip', 'reason'];
+  if (kind === 'json') download(`${name}-connections.json`, 'application/json', JSON.stringify(log, null, 2) + '\n');
+  else download(`${name}-connections.csv`, 'text/csv', [keys, ...log.map((l) => keys.map((k) => l[k]))].map((r) => r.map(cell).join(',') + '\r\n').join(''));
+}
+$('log-csv').onclick = () => exportLog('csv').catch(toast);
+$('log-json').onclick = () => exportLog('json').catch(toast);
+$('export').onclick = async () => {
+  const name = current;
+  try { download(`${name}.toml`, 'application/toml', (await api(`/sandboxes/${name}/export`)).config); } catch (e) { toast(e); }
+};
 $('overview').onclick = () => select(null);
 $('toggle').onclick = () => {
   const b = box();
@@ -395,10 +521,12 @@ $('create').querySelector('form').onsubmit = async (e) => {
   const text = (k) => f.get(k).trim();
   const lines = (k) => text(k).split(k === 'mounts' ? '\n' : /\s+/).map((s) => s.trim()).filter(Boolean);
   const req = { name: text('name'), allow: lines('allow'), mounts: lines('mounts'), ports: lines('ports') };
-  for (const k of ['profile', 'image', 'memory', 'disk', 'idle_timeout']) if (text(k)) req[k] = text(k);
+  for (const k of ['profile', 'image', 'memory', 'disk', 'idle_timeout', 'clone', 'branch']) if (text(k)) req[k] = text(k);
+  if (f.get('config').size) req.config = await f.get('config').text();
   if (text('cpus')) req.cpus = +text('cpus');
+  if (req.branch && !req.clone && !req.config) { $('create-error').textContent = 'A branch needs a repository'; return; }
   $('submit').disabled = true;
-  $('submit').textContent = 'Creating…';
+  $('submit').textContent = req.clone ? 'Cloning…' : 'Creating…';
   $('create-error').textContent = '';
   try {
     await api('/sandboxes', 'POST', req);

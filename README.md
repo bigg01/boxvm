@@ -28,7 +28,9 @@ $ boxvm run -i python:3.13 -a @pypi -v . -- sh -c 'pip install -q requests && py
 - No network until you allow a host. Rules apply live, and every attempt is logged.
 - Shared directories can be read-only, or have parts hidden or protected.
 - [Permission profiles](docs/src/profiles.md) for Claude Code, Node, Python, Go, Java and Rust, or your own.
-- [Cloud shells](docs/src/cloud-shells.md) for AWS, Azure and Google Cloud administrators.
+- [Cloud shells](docs/src/cloud-shells.md) for AWS, Azure, Google Cloud and Hetzner administrators.
+- [A browser](docs/src/browser.md) that opens only the sites you allow, shown in the web UI.
+- [Start with a git repository](docs/src/tasks.md#start-with-a-git-repository), and [export the settings](docs/src/tasks.md#create-the-same-sandbox-again) to create the same sandbox again.
 
 **Use it from**
 
@@ -48,6 +50,18 @@ $ boxvm run -i python:3.13 -a @pypi -v . -- sh -c 'pip install -q requests && py
 Claude Code in a sandbox made from the [`claude` template](docs/src/profiles.md#claude-code):
 
 ![Claude Code running in a sandbox in the web UI, with its allowed and denied connections](docs/src/images/web-ui-claude.png)
+
+Chromium in a sandbox, from the [`browser` template](docs/src/browser.md):
+
+![Chromium in a sandbox, shown in the web UI next to its allowed and refused connections](docs/src/images/browser.png)
+
+The [terminal UI](docs/src/tui.md):
+
+![Sandboxes on the left; the network rules and connections of the chosen one on the right](docs/src/images/tui.png)
+
+A [cloud shell](docs/src/cloud-shells.md) for AWS, with a made-up account. In production, it asks before it deletes:
+
+![The AWS shell in the web UI: account, cost by service, and a refused deletion in production](docs/src/images/cloud-aws.png)
 
 ## Install
 

@@ -79,6 +79,8 @@ t_add() {
   o=$(PATH=$T/bin:$PATH box host add --prepared hand worker@mine); check "a machine prepared by hand" "Ready." "$o"
   check "it runs sandboxes too" "by-hand" "$(PATH=$T/bin:$PATH box --host hand run -i $IMG --disk 2G -m 512M -- echo by-hand)"
   check "resize there" '"cpus": 1' "$(PATH=$T/bin:$PATH; box --host hand create r -i $IMG --disk 2G -m 256M --cpus 2 >/dev/null; box --host hand resize r --cpus 1; box --host hand inspect r; box --host hand rm r)"
+  check "clone and export there" "/work/Hello-World test /work/Hello-World test" "$(PATH=$T/bin:$PATH; h() { box --host hand "$@"; }; w='echo $PWD $(git branch --show-current)'
+    h create g --no-config -i docker.io/alpine/git:latest --disk 2G -m 256M --clone octocat/Hello-World --branch test >/dev/null; h export g > "$T/g.toml"; h create g2 -c "$T/g.toml" >/dev/null; echo $(h exec g -- sh -c "$w"; h exec g2 -- sh -c "$w"); h rm -f g g2)"
   check "stats there" '"memory_limit_bytes":' "$(PATH=$T/bin:$PATH box --host hand create s -i $IMG --disk 2G -m 256M >/dev/null; PATH=$T/bin:$PATH box --host hand start s; PATH=$T/bin:$PATH box --host hand stats --json)"
   PATH=$T/bin:$PATH box --host hand rm -f s; PATH=$T/bin:$PATH box host rm hand
   PATH=$T/bin:$PATH box host rm own; check "and is only forgotten" "running" "$(box host ls)"; refute "forgotten" own "$(box host ls)"

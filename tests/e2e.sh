@@ -187,10 +187,72 @@ except Exception as e: d += repr(e).encode()
 print(d.decode(errors="replace"))
 P
 ); check "terminal" A42B "$o"; check "terminal size" "33 99" "$o"
+  box exec $n -- sh -c 'printf "#!/bin/sh\nprintf RFB\nexec head -c 5000\n" > /usr/local/bin/boxvm-screen; chmod +x /usr/local/bin/boxvm-screen'
+  o=$(N=$n python3 -I - <<'P'
+import os, socket, struct
+def go(token):
+    s = socket.create_connection(("127.0.0.1", 17777)); s.settimeout(8)
+    s.sendall(f"GET /screen/{os.environ['N']} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n".encode())
+    r = s.makefile("rb")
+    while r.readline() != b"\r\n": pass
+    s.sendall(bytes([0x81, 0x80 | len(token)]) + bytes(4) + token)
+    data = bytes(range(250)) * 20; s.sendall(bytes([0x82, 0xfe]) + struct.pack(">H", len(data)) + bytes(4) + data)
+    got = b""
+    while True:
+        op, n = r.read(2)
+        if n == 126: n, = struct.unpack(">H", r.read(2))
+        b = r.read(n)
+        if op & 15 == 8: return got == b"RFB" + data, len(got), b[2:].decode()
+        got += b
+print("right", go(os.environ["BOXVM_TOKEN"].encode())); print("wrong", go(b"0" * 20))
+P
+); check "screen: binary data both ways" "right (True, 5003, '')" "$o"; check "screen: needs the token" "wrong (False, 0, 'wrong or missing token')" "$o"
+  check "export: over the API" "again True" "$(python3 -I - <<'P'
+import json, os, urllib.request
+def q(path, body=None):
+    r = urllib.request.Request("http://127.0.0.1:17777/api" + path, json.dumps(body).encode() if body else None, {"Authorization": "Bearer " + os.environ["BOXVM_TOKEN"], "Content-Type": "application/json"})
+    return json.load(urllib.request.urlopen(r))
+n = next(s["name"] for s in q("/sandboxes") if s["name"].endswith("-web"))
+q("/sandboxes", {"name": n + "-e", "config": q(f"/sandboxes/{n}/export")["config"], "allow": ["extra.example"]})
+s = {s["name"]: s for s in q("/sandboxes")}
+print("again", s[n + "-e"]["network"]["allow"] == s[n]["network"]["allow"] + ["extra.example"] and len(q(f"/sandboxes/{n}/net/log?all=true")) > 0)
+urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:17777/api/sandboxes/{n}-e", method="DELETE", headers={"Authorization": "Bearer " + os.environ["BOXVM_TOKEN"]}))
+P
+)"
+  check "screen: from the template" '"screen":true' "$(box create $n-s --no-config --profile browser -i $IMG >/dev/null; a $u/api/sandboxes; a -X DELETE $u/api/sandboxes/$n-s)"
   a -X DELETE $u/api/sandboxes/$n >/dev/null; refute "delete" $n "$(a $u/api/sandboxes)"; kill $srv
 }
 
-all=(basic files net life mcp web code profile claude idle); [ $# -gt 0 ] && all=("$@")
+t_all() { # in a place of its own: this must never see your sandboxes
+  export BOXVM_KERNEL_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/boxvm/kernel; mkdir -p "$T/all/bin" "$T/all/run"
+  printf '#!/bin/sh\nunset XDG_DATA_HOME\nexport XDG_RUNTIME_DIR=%s\nexec %s "$@"\n' "$XDG_RUNTIME_DIR" "$(command -v podman)" > "$T/all/bin/podman"; chmod +x "$T/all/bin/podman"
+  export PATH=$T/all/bin:$PATH XDG_DATA_HOME=$T/all; [ "$(box ls --json)" = "[]" ] || { echo "FAIL  all: not an empty place"; return; }
+  for x in a b c; do box create all$x-$ID --no-config -i $IMG -m 256M >/dev/null; done; box start alla-$ID; box start allb-$ID
+  check "stop --all" "stopped stopped stopped" "$(box stop --all; box ls --json | python3 -c 'import json,sys; print(*[s["status"] for s in json.load(sys.stdin)])')"
+  check "rm --all asks" "pass --yes" "$(box rm --all)"; check "and did nothing" 3 "$(box ls --json | grep -o '"name"' | wc -l)"; check "rm: names or --all" "cannot be used with" "$(box rm --all x)"
+  box start alla-$ID; box rm --all --yes; check "rm --all --yes" "[]" "$(box ls --json)"
+}
+t_export() {
+  mkdir -p "$T/ex/a/s" "$T/ex/b"; touch "$T/ex/a/.env"; cd "$T/ex" || return; n=$ID-ex
+  box create $n --no-config -i $IMG --cpus 2 -m 300M --disk 3G -v ./a:/a -v ./b:/b:ro --hide a/.env --protect a/s -p 127.0.0.1:17950:80 -e SECRET=s3cret -a @npm -a '*.example.org:443' --deny x.example.org --idle-timeout 2h -w /a >/dev/null
+  box export $n > one.toml; check "export: names of variables" "secret: SECRET" "$(cat one.toml)"; refute "export: not their values" s3cret "$(cat one.toml)"
+  box export $n --with-env > two.toml; check "export: unless asked" s3cret "$(cat two.toml)"; box create $n-2 -c two.toml >/dev/null
+  same() { box inspect "$1" | python3 -c 'import json,sys; d=json.load(sys.stdin); del d["name"]; print(json.dumps(d, sort_keys=True))'; }
+  check "export: makes the same sandbox" "[$(same $n)]" "[$(same $n-2)]"; check "export: from the input" "cpus" "$("$B" create $n-3 -c - < one.toml >/dev/null 2>&1; box inspect $n-3)"
+}
+t_clone() {
+  g=docker.io/alpine/git:latest; r=octocat/Hello-World; n=$ID-clone
+  check "clone: run in it, with its input" "/work/Hello-World Hello World! typed" "$(echo typed | timeout 60 "$B" run --no-config -i $g -m 256M --clone $r --depth 1 -- sh -c 'echo $PWD $(cat README) $(cat)')"
+  check "clone: create prints only the name" "[$n]" "[$("$B" create $n --no-config -i $g -m 256M --clone https://github.com/$r.git --branch test --clone-dir /home/x/y 2>/dev/null)]"
+  check "clone: branch and directory" "/home/x/y test" "$(box exec $n -- sh -c 'echo $PWD $(git branch --show-current)')"; check "clone: only its host" '"github.com:443"' "$(box net $n)"
+  refute "clone: no other host" yes "$(box exec $n -- sh -c 'wget -qT5 -O/dev/null https://example.com && echo yes')"
+  check "clone: no such repository" "git clone failed" "$(box create $n-b --no-config -i $g --clone bigg01/does-not-exist-$ID)"; check "clone: image without git" "has no git" "$(box create $n-b --no-config -i $IMG --clone $r)"
+  refute "clone: nothing is left of a failure" $n-b "$(box ls)"; check "clone: only https" "use https" "$(box create $n-b --clone git@github.com:$r)"
+  box export $n > "$T/clone.toml"; box create $n-d -c "$T/clone.toml" >/dev/null; check "clone: again from exported settings" "/home/x/y test" "$(box exec $n-d -- sh -c 'echo $PWD $(git branch --show-current)')"
+  check "clone: not for the current directory" "boxvm create NAME --clone" "$(cd "$T" && mkdir -p cl && cd cl && box claude --name $n-c --clone $r)"
+}
+
+all=(basic files net life mcp web code profile claude idle clone export all); [ $# -gt 0 ] && all=("$@")
 for t in "${all[@]}"; do t_$t > "$T/$t.out" 2>&1 & pids+=($!); done
 wait "${pids[@]}"
 for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; grep -q "^ok" "$T/$t.out" || { echo "FAIL  $t reported nothing"; silent=1; }; done

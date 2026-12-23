@@ -1,4 +1,4 @@
-# Shells for cloud administrators, one target per cloud: aws, azure, gcp.
+# Shells for cloud administrators, one target per cloud: aws, azure, gcp, hetzner.
 # Build: podman build --target aws -t ghcr.io/bigg01/boxvm-aws deploy/cloud
 FROM docker.io/library/debian:trixie-slim AS base
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -13,13 +13,17 @@ RUN set -e; cd /tmp; b=/usr/local/bin; \
     get https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 helm.tgz; tar -xzf helm.tgz -C $b --strip-components=1 linux-amd64/helm; \
     get https://github.com/derailed/k9s/releases/download/v0.60.0/k9s_Linux_amd64.tar.gz 5a85507b091a02d5891c90c2265d94f3ceb87b37bd9104f463fb919e7d71c53d k9s.tgz; tar -xzf k9s.tgz -C $b k9s; \
     get https://github.com/opentofu/opentofu/releases/download/v1.13.13/tofu_1.13.13_linux_amd64.tar.gz a3abfbe70027d0fe860b3c47d8fb4cdc7c306a74cc7ffaf1761cd7a99234088f tofu.tgz; tar -xzf tofu.tgz -C $b tofu; \
-    chmod 755 $b/*; rm -f /tmp/*
+    get https://github.com/sinelaw/fresh/releases/download/v0.5.13/fresh-editor-x86_64-unknown-linux-musl.tar.gz 6f488306f6e0ac9695cb959466abd5faa5dd3276e2ce996ef012e9bc3353f176 fresh.tgz; tar -xzf fresh.tgz --strip-components=1; install fresh $b/fresh; \
+    install -Dm644 LICENSE /usr/share/doc/fresh-editor/LICENSE; echo 'Source: https://github.com/sinelaw/fresh/tree/v0.5.13' > /usr/share/doc/fresh-editor/SOURCE; \
+    chmod 755 $b/*; rm -rf /tmp/*
 RUN kubectl completion bash > /etc/bash_completion.d/kubectl && helm completion bash > /etc/bash_completion.d/helm \
  && useradd -m -k /dev/null -u 1000 -s /bin/bash admin && echo 'admin ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/admin
 COPY --chmod=755 cloud /usr/local/bin/cloud
 COPY shell.sh /etc/boxvm-cloud.sh
+# Fresh would look for updates every day, and send its version, the system and a random number with that.
+RUN mkdir -p /home/admin/.config/fresh && echo '{ "check_for_updates": false }' > /home/admin/.config/fresh/config.json && chown -R admin: /home/admin/.config
 RUN echo '. /etc/boxvm-cloud.sh' > /home/admin/.bashrc && echo '. ~/.bashrc' > /home/admin/.profile && chown admin: /home/admin/.bashrc /home/admin/.profile
-ENV EDITOR=nano PAGER=less LESS=-FRX LANG=C.UTF-8
+ENV EDITOR=fresh PAGER=less LESS=-FRX LANG=C.UTF-8
 WORKDIR /home/admin
 CMD ["bash", "-l"]
 
@@ -27,7 +31,7 @@ FROM base AS aws
 RUN set -e; cd /tmp; \
     get https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.44.7.zip 814ff4b326b77832924082ce5b23a562795d56972db977a6fe0a64ff683c7129 aws.zip; unzip -q aws.zip; ./aws/install; \
     get https://s3.amazonaws.com/session-manager-downloads/plugin/1.2.936.0/ubuntu_64bit/session-manager-plugin.deb f042771a760edf8397c05bcd163179b60016ef2c374cab8df3d9da91e5da6200 ssm.deb; dpkg -i ssm.deb; \
-    get https://github.com/eksctl-io/eksctl/releases/download/v0.234.0/eksctl_Linux_amd64.tar.gz d79a3fb8f60031685b685718d4fcf7ca11cc55f1eb35e441c95a8f4c57c8dae2 eksctl.tgz; tar -xzf eksctl.tgz -C /usr/local/bin eksctl; \
+    get https://github.com/eksctl-io/eksctl/releases/download/v0.234.0/eksctl_Linux_amd64.tar.gz d79a3fb8f60031685b685718d4fcf7ca11cc55f1eb35e441c95a8f4c57c8dae2 eksctl.tgz; tar -xzf eksctl.tgz -C /usr/local/bin eksctl; eksctl completion bash > /etc/bash_completion.d/eksctl; \
     rm -rf /tmp/*
 # There is no instance to ask for a role; without this the CLI waits for one.
 ENV BOXVM_CLOUD=aws AWS_EC2_METADATA_DISABLED=true AWS_CLI_AUTO_PROMPT=off
@@ -50,4 +54,11 @@ RUN ln -s gcloud /usr/local/bin/bq && ln -s gcloud /usr/local/bin/gsutil \
  && echo 'PATH=$HOME/google-cloud-sdk/bin:$PATH' > /etc/profile.d/gcloud.sh # login shells start with a PATH of their own
 ENV BOXVM_CLOUD=gcp CLOUDSDK_CORE_CHECK_GCE_METADATA=false CLOUDSDK_CORE_DISABLE_USAGE_REPORTING=true CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK=true \
     PATH=/home/admin/google-cloud-sdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+USER admin
+
+FROM base AS hetzner
+RUN set -e; cd /tmp; apt-get update; apt-get install -y --no-install-recommends rclone; rm -rf /var/lib/apt/lists/*; \
+    get https://github.com/hetznercloud/cli/releases/download/v1.72.1/hcloud-linux-amd64.tar.gz 5b2fa697a333166b316444524d0e3763c9f94240d079acdef9519666c6a74a10 hcloud.tgz; tar -xzf hcloud.tgz hcloud LICENSE; \
+    install hcloud /usr/local/bin/hcloud; install -Dm644 LICENSE /usr/share/doc/hcloud/LICENSE; hcloud completion bash > /etc/bash_completion.d/hcloud; rm -rf /tmp/*
+ENV BOXVM_CLOUD=hetzner
 USER admin

@@ -1,0 +1,19 @@
+{
+  "BrowserSignin": 0,
+  "SyncDisabled": true,
+  "MetricsReportingEnabled": false,
+  "UrlKeyedAnonymizedDataCollectionEnabled": false,
+  "SearchSuggestEnabled": false,
+  "SpellCheckServiceEnabled": false,
+  "TranslateEnabled": false,
+  "AutofillAddressEnabled": false,
+  "AutofillCreditCardEnabled": false,
+  "NetworkPredictionOptions": 2,
+  "ComponentUpdatesEnabled": false,
+  "BackgroundModeEnabled": false,
+  "PromotionsEnabled": false,
+  "DefaultBrowserSettingEnabled": false,
+  "NewTabPageLocation": "file:///usr/share/boxvm-browser/start.html",
+  "RestoreOnStartup": 4,
+  "RestoreOnStartupURLs": ["file:///usr/share/boxvm-browser/start.html"]
+}

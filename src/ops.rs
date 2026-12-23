@@ -35,6 +35,12 @@ pub struct CreateReq {
     pub ports: Vec<String>,
     pub env: BTreeMap<String, String>,
     pub idle_timeout: Option<String>,
+    pub clone: Option<String>,
+    pub branch: Option<String>,
+    pub depth: Option<u32>,
+    pub clone_dir: Option<String>,
+    /// Contents of a `boxvm.toml`; the fields above win or are added.
+    pub config: Option<String>,
 }
 
 #[derive(Serialize, Debug)]
@@ -130,7 +136,11 @@ impl Ops {
     }
 
     async fn ok_owned(&self, args: &[String]) -> Result<String> {
-        let o = self.run(args, b"", Duration::from_secs(600)).await?;
+        self.ok_with(args, b"").await
+    }
+
+    async fn ok_with(&self, args: &[String], stdin: &[u8]) -> Result<String> {
+        let o = self.run(args, stdin, Duration::from_secs(600)).await?;
         if o.code != 0 {
             let e = o.stderr.trim();
             bail!("{}", e.strip_prefix("boxvm: ").unwrap_or(e));
@@ -145,15 +155,19 @@ impl Ops {
     pub async fn create(&self, r: &CreateReq) -> Result<()> {
         crate::config::valid_name(&r.name)?;
         // `--flag=value` throughout, so that no value can turn into an option.
-        let mut a = vec!["create".into(), r.name.clone(), "--no-config".into()];
+        let mut a = vec!["create".into(), r.name.clone(), if r.config.is_some() { "--config=-" } else { "--no-config" }.into()];
         let mut opt = |k: &str, v: &str| a.push(format!("--{k}={v}"));
-        for (k, v) in [("profile", &r.profile), ("image", &r.image), ("memory", &r.memory), ("disk", &r.disk), ("user", &r.user), ("workdir", &r.workdir), ("net", &r.net), ("idle-timeout", &r.idle_timeout)] {
+        for (k, v) in [("profile", &r.profile), ("image", &r.image), ("memory", &r.memory), ("disk", &r.disk), ("user", &r.user), ("workdir", &r.workdir), ("net", &r.net), ("idle-timeout", &r.idle_timeout),
+            ("clone", &r.clone), ("branch", &r.branch), ("clone-dir", &r.clone_dir)] {
             if let Some(v) = v.as_deref().filter(|v| !v.is_empty()) {
                 opt(k, v);
             }
         }
         if let Some(c) = r.cpus {
             opt("cpus", &c.to_string());
+        }
+        if let Some(d) = r.depth {
+            opt("depth", &d.to_string());
         }
         for (k, l) in [("mount", &r.mounts), ("hide", &r.hide), ("protect", &r.protect), ("allow", &r.allow), ("deny", &r.deny), ("publish", &r.ports)] {
             for v in l {
@@ -163,8 +177,13 @@ impl Ops {
         for (k, v) in &r.env {
             opt("env", &format!("{k}={v}"));
         }
-        self.ok_owned(&a).await?;
+        self.ok_with(&a, r.config.as_deref().unwrap_or_default().as_bytes()).await?;
         Ok(())
+    }
+
+    pub async fn export(&self, name: &str) -> Result<String> {
+        crate::config::valid_name(name)?;
+        self.ok(&["export", name]).await
     }
 
     pub async fn start(&self, name: &str) -> Result<()> {
@@ -219,9 +238,17 @@ impl Ops {
         serde_json::from_str(&self.ok(&a).await?).context("parsing the numbers")
     }
 
-    pub async fn net_log(&self, name: &str) -> Result<Vec<Value>> {
+    pub async fn net_log(&self, name: &str, all: bool) -> Result<Vec<Value>> {
         crate::config::valid_name(name)?;
-        let t = self.ok(&["net", name, "log", "--json", "--last=200"]).await?;
+        let mut a = ["net", name, "log", "--json"].map(String::from).to_vec();
+        if !all {
+            a.push("--last=200".into());
+        }
+        let r = self.run_raw(&a, b"", Duration::from_secs(60), FILE_CAP).await?;
+        let t = String::from_utf8_lossy(&r.stdout);
+        if r.code != 0 {
+            bail!("{}", String::from_utf8_lossy(&r.stderr).trim().trim_start_matches("boxvm: "));
+        }
         Ok(t.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
     }
 

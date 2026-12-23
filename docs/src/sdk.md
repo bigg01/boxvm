@@ -57,6 +57,7 @@ It needs Node.js 20 or later. `await using` works too.
 | `write_file`, `read_file` | `writeFile`, `readFile` | Text or binary, up to 64 MiB |
 | `allow`, `deny`, `remove_rules` | `allow`, `deny`, `removeRules` | Applies at once |
 | `network_log()` | `networkLog()` | Every connection attempt |
+| `export()` | same | The settings, for `create(config=…)`: [the same sandbox again](tasks.md#create-the-same-sandbox-again) |
 | `start`, `stop`, `delete` | same | |
 
 A command that fails is a result with a `code`, not an exception, unless you set

@@ -280,8 +280,11 @@ fn create(be: &Backend, name: &str, cwd: &Path, base: &str, mut opts: Create) ->
 
 /// Create the sandbox; one that is elsewhere gets copies of the shared directories.
 pub fn launch(be: &Backend, name: &str, opts: Create, file: Option<(FileConfig, PathBuf)>) -> Result<()> {
+    let elsewhere = "this works on your current directory; to start with a repository, use `boxvm create NAME --clone`";
+    ensure!(opts.clone.is_none(), elsewhere);
     let pull = opts.pull;
     let mut sb = define(name, opts, file, be.0.is_some())?;
+    ensure!(sb.clone.is_none(), elsewhere);
     sb.settle_idle(false)?;
     let Some(k) = &be.0 else {
         note(format!("creating {name} from {}", sb.image));

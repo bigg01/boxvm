@@ -61,6 +61,13 @@ class SdkTest(unittest.TestCase):
         with self.assertRaises(BoxvmError):
             self.boxvm.get(name)
 
+    def test_clone_and_export(self):
+        git = "docker.io/alpine/git:latest"
+        with self.boxvm.create(git, memory="256M", clone="octocat/Hello-World", branch="test", depth=1, clone_dir="/src") as s:
+            self.assertEqual(s.run("pwd; git branch --show-current").stdout, "/src\ntest\n")
+            with self.boxvm.create(config=s.export(), allow=["example.com"]) as again:
+                self.assertEqual(again.run("pwd; git branch --show-current").stdout, "/src\ntest\n")
+
     def test_parallel(self):
         with ThreadPoolExecutor(8) as pool:
             out = list(pool.map(lambda i: self.sandbox.run(f"echo {i}").stdout, range(40)))

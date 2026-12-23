@@ -10,7 +10,7 @@ PYTHON  ?= python3
 LISTEN  ?= 127.0.0.1:7777
 
 .DEFAULT_GOAL := help
-.PHONY: help build install uninstall serve check lint helm unit e2e test-k8s providers test-remote example ask test-sdk test-examples docs docs-serve image image-agent image-cloud push deploy clean
+.PHONY: help build install uninstall serve check lint helm unit e2e test-k8s providers test-remote example ask test-sdk test-examples docs docs-serve image image-agent image-cloud image-browser push deploy clean
 
 help: ## Show this help
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -84,8 +84,12 @@ image-agent: ## Build the image of the claude profile
 	podman build -t $(AGENT_IMAGE) deploy/agent
 
 CLOUD_TAG ?= latest
-image-cloud: ## Build the images of the aws, azure and gcp profiles
-	for c in aws azure gcp; do podman build --target $$c -t ghcr.io/bigg01/boxvm-$$c:$(CLOUD_TAG) deploy/cloud || exit 1; done
+image-cloud: ## Build the images of the aws, azure, gcp and hetzner profiles
+	for c in aws azure gcp hetzner; do podman build --target $$c -t ghcr.io/bigg01/boxvm-$$c:$(CLOUD_TAG) deploy/cloud || exit 1; done
+
+BROWSER_IMAGE ?= ghcr.io/bigg01/boxvm-browser:latest
+image-browser: ## Build the image of the browser profile
+	podman build -t $(BROWSER_IMAGE) deploy/browser
 
 push: image ## Build and push IMAGE
 	podman push $(IMAGE)

@@ -3,7 +3,7 @@
 set -o pipefail
 state=$HOME/.config/boxvm-cloud; mkdir -p "$state"
 C=$BOXVM_CLOUD
-case $C in aws) T=208 N='Amazon Web Services' ;; azure) T=39 N='Microsoft Azure' ;; gcp) T=69 N='Google Cloud' ;; *) echo 'cloud: BOXVM_CLOUD must be aws, azure or gcp' >&2; exit 1 ;; esac
+case $C in aws) T=208 N='Amazon Web Services' ;; azure) T=39 N='Microsoft Azure' ;; gcp) T=69 N='Google Cloud' ;; hetzner) T=161 N='Hetzner Cloud' ;; *) echo 'cloud: BOXVM_CLOUD must be aws, azure, gcp or hetzner' >&2; exit 1 ;; esac
 say() { printf '\e[38;5;%sm☁\e[0m  %s\n' $T "$*" >&2; }
 die() { printf '\e[31mcloud: %s\e[0m\n' "$*" >&2; exit 1; }
 # Shows lines with tabs as columns, and prints the first column of the chosen one.
@@ -15,10 +15,12 @@ table() { column -ts $'\t' | sed $'1s/.*/\e[1m&\e[0m/'; }
 
 tips=(
   'ctrl-r searches your history, ctrl-t finds a file.'
+  'Tab completes almost everything here, also: cloud use, cloud region, cloud k8s. Shift-tab walks through the list.'
   'cloud k8s connects kubectl to a cluster. Then try k9s.'
   'The prompt turns red in production. Deleting there asks for the name first.'
   'Another host is needed? On your machine: boxvm net NAME log --denied, then boxvm net NAME allow HOST.'
   'Try something risky in a second sandbox, and delete that one afterwards.'
+  'fresh FILE, or just e FILE, opens an editor with menus, mouse and ctrl-s. fresh main.tf:12 goes to line 12.'
   'tf is OpenTofu, k is kubectl. jq, yq, bat, rg, gh and tmux are here too.'
   'Your login lives on the disk of this sandbox only. boxvm rm NAME forgets it.'
   'cloud ls lists what is running here, before the bill does.'
@@ -27,6 +29,8 @@ case $C in
   aws) tips+=('A shell on an instance, without SSH: aws ssm start-session --target i-...' 'aws ... --query and --output table make long answers short.') ;;
   azure) tips+=('What would change? az deployment group what-if -g GROUP -f main.bicep' 'az graph query searches all subscriptions at once.') ;;
   gcp) tips+=('A shell on a VM without a public address: gcloud compute ssh NAME --tunnel-through-iap' 'gcloud ... --format=json | jq works everywhere.') ;;
+  hetzner) tips+=('A shell on a server: hcloud server ssh NAME. Allow its address first: boxvm net NAME allow ADDRESS:22' 'New servers, volumes and load balancers go to the place you chose with cloud region.'
+    'A token that can only read is enough for cloud ls and cloud cost.' 'rclone copies to Object Storage and Storage Boxes. Set it up with: rclone config') ;;
 esac
 tip() { echo "${tips[RANDOM % ${#tips[@]}]}"; }
 
@@ -47,7 +51,7 @@ use|Choose the account, subscription or project
 region|Choose the region
 k8s|Choose a cluster and connect kubectl to it
 ls|What exists here
-cost|What this month costs so far
+cost|What this month costs
 tools|What is installed
 tip|Something useful
 H
@@ -59,11 +63,12 @@ regions() {
         || aws ec2 describe-regions --region us-east-1 --query 'Regions[].RegionName' --output text | tr '\t' '\n' ;;
     azure) az account list-locations --query "[?metadata.regionType=='Physical'].[name, displayName]" -o tsv ;;
     gcp) gcloud compute regions list --format='value(name)' ;;
+    hetzner) hcloud location list -o noheader -o columns=name,city | sed -E 's/ {2,}/\t/' ;;
   esac | sort
 }
 
 login() {
-  say 'Open the link in the browser of your own machine. The login stays in this sandbox.'
+  [ $C = hetzner ] || say 'Open the link in the browser of your own machine. The login stays in this sandbox.'
   case $C in
     aws)
       if grep -q '^sso_' ~/.aws/config 2>/dev/null; then aws sso login --use-device-code || return
@@ -80,6 +85,10 @@ login() {
     azure) az login --use-device-code -o none || return ;;
     gcp) gcloud auth login --no-launch-browser || return
       [ -n "$(gcloud config get project 2>/dev/null)" ] || use ;;
+    hetzner) # it has no login for programs, only a token for each project
+      say 'On your own machine, open https://console.hetzner.com and choose the project. Then Security, API tokens, Generate.'
+      local x; read -rp 'A name for the project: ' x; [ -n "$x" ] || return 1
+      hcloud context create "$x" || return ;;
   esac
   whoami_
 }
@@ -91,6 +100,8 @@ whoami_() {
       jq -r --arg p "${AWS_PROFILE:-default}" --arg r "$(aws configure get region)" '"profile\t\($p)", "account\t\(.Account)", "identity\t\(.Arn)", "region\t\($r)"' <<<"$j" ;;
     azure) az account show --query '{subscription: name, id: id, tenant: tenantId, identity: user.name}' -o json | jq -r 'to_entries[] | "\(.key)\t\(.value)"' ;;
     gcp) gcloud config list --format=json | jq -r '"project\t\(.core.project // "-")", "identity\t\(.core.account // "-")", "region\t\(.compute.region // "-")"' ;;
+    hetzner) local n; n=$(hcloud server list -o json | jq length) || die 'the token does not work. Remove it with: hcloud context delete NAME'
+      printf 'project\t%s\nservers\t%s\nregion\t%s\n' "$(hcloud context active)" "$n" "$(cat "$state/location" 2>/dev/null || echo -)" ;;
   esac | column -ts $'\t'
 }
 
@@ -104,8 +115,27 @@ use() {
       az account set --subscription "$x" || return ;;
     gcp) : "${x:=$(gcloud projects list --format='value(projectId, name)' | pick project 'Start with: cloud login')}"; [ -n "$x" ] || return 1
       gcloud config set project "$x" || return ;;
+    hetzner) : "${x:=$(hcloud context list -o noheader -o columns=name | pick project 'Start with: cloud login')}"; [ -n "$x" ] || return 1
+      hcloud context use "$x" || return ;;
   esac
   whoami_
+}
+
+# For the tab key. Accounts come from local files; the rest asks the cloud, but not for long.
+names() {
+  local f=$state/regions
+  case $1.$C in
+    use.aws) sed -nE 's/^\[(profile +)?([^]]+)\].*/\2/p' ~/.aws/config 2>/dev/null | grep -vE '^(sso-session|services) ' ;;
+    use.azure) sed '1s/^\xef\xbb\xbf//' ~/.azure/azureProfile.json | jq -r '.subscriptions[].name' ;;
+    use.gcp) timeout 10 gcloud projects list --format='value(projectId)' ;;
+    use.hetzner) hcloud context list -o noheader -o columns=name ;;
+    region.*) [ -s "$f" ] || { timeout 10 "$0" regions > "$f.$$" && [ -s "$f.$$" ] && mv "$f.$$" "$f"; rm -f "$f.$$"; }
+      cat "$f" ;;
+    k8s.aws) timeout 10 aws eks list-clusters --query 'clusters[]' --output text | tr '\t' '\n' ;;
+    k8s.azure) timeout 10 az aks list --query '[].name' -o tsv ;;
+    k8s.gcp) timeout 10 gcloud container clusters list --format='value(name)' ;;
+    k8s.hetzner) timeout 10 hcloud server list -o noheader -o columns=name ;;
+  esac </dev/null | cut -f1
 }
 
 region() {
@@ -114,6 +144,7 @@ region() {
     aws) aws configure set region "$x" ;;
     azure) az config set defaults.location="$x" --only-show-errors ;;
     gcp) gcloud config set compute/region "$x" ;;
+    hetzner) echo "$x" > "$state/location" ;; # hcloud has no setting for it; the shell adds it to "create"
   esac && say "region $x"
 }
 
@@ -130,6 +161,14 @@ k8s() {
       x=${1:-$(pick cluster 'Is it in another project? cloud use' <<<"$all")}; [ -n "$x" ] || return 1
       gcloud container clusters get-credentials "$x" --dns-endpoint --location "$(awk -F '\t' -v n="$x" '$1 == n {print $2; exit}' <<<"$all")" \
         || die 'this needs the DNS-based endpoint: gcloud container clusters update NAME --enable-dns-access' ;;
+    # Hetzner has no Kubernetes of its own. This takes the access file of k3s from a server.
+    hetzner) local ip f; x=${1:-$(hcloud server list -o noheader -o columns=name,ipv4,status | sed -E 's/ {2,}/\t/g' | pick 'server with k3s' 'Is it in another project? cloud use')}; [ -n "$x" ] || return 1
+      [[ $x =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die "invalid name"
+      ip=$(hcloud server ip "$x") || return
+      mkdir -p ~/.kube; f=$(mktemp -p ~/.kube); trap 'rm -f "$f" "$f.all"' RETURN
+      ssh -o ConnectTimeout=10 "root@$ip" cat /etc/rancher/k3s/k3s.yaml | sed -E "s/: default$/: $x/; s/127\.0\.0\.1/$ip/" > "$f" && [ -s "$f" ] \
+        || { rm -f "$f"; die "could not read the access file of k3s on $x. If the connection was refused, run on your machine: boxvm net $HOSTNAME allow $ip:22 $ip:6443"; }
+      (umask 077; KUBECONFIG=$f:$HOME/.kube/config kubectl config view --flatten > "$f.all") && mv "$f.all" ~/.kube/config && say "kubectl uses $x" ;;
   esac
 }
 
@@ -140,6 +179,7 @@ ls_() {
         | jq -r '"SERVICE\tRESOURCE", (.[] | split(":") | "\(.[2])\t\(.[5:] | join(":"))")' | table ;;
     azure) az resource list --query '[].[type, name, resourceGroup, location]' -o tsv | sed '1i TYPE\tNAME\tGROUP\tLOCATION' | table ;;
     gcp) gcloud asset search-all-resources --scope="projects/$(gcloud config get project 2>/dev/null)" --format='value(assetType, displayName, location)' | sed '1i TYPE\tNAME\tLOCATION' | table ;;
+    hetzner) hcloud all list -o json | jq -r '"TYPE\tNAME\tLOCATION", (to_entries[] | .key as $k | .value[]? | "\($k)\t\(.name // .description // .ip // .id)\t\((.location // .home_location | objects | .name) // "-")")' | table ;;
   esac
 }
 
@@ -162,11 +202,23 @@ cost() {
         | jq -r '.properties.rows[] | "\(.[1])\t\(.[0])\t\(.[2])"' | bars ;;
     gcp) say 'Google Cloud has no command for this. Its report is here:'
       echo "https://console.cloud.google.com/billing/linkedaccount?project=$(gcloud config get project 2>/dev/null)" ;;
+    hetzner) say 'a full month of what exists now, without VAT, extra traffic, Object Storage and Storage Boxes'
+      local all; all=$(hcloud all list -o json) || return
+      hcloud api /pricing | jq -r --argjson a "$all" '.pricing as $p
+        | def at($l; $w): first($l[]? | select(.name == $w.t or .type == $w.t) | .prices[] | select(.location == $w.l) | .price_monthly.net | tonumber) // 0;
+        [ ($a.servers[]? | {t: .server_type.name, l: .location.name, b: .backup_window} | . as $s | at($p.server_types; $s) as $c
+            | ["Servers \(.t)", $c], (select(.b) | ["Backups", $c * ($p.server_backup.percentage | tonumber) / 100])),
+          ($a.load_balancers[]? | {t: .load_balancer_type.name, l: .location.name} | . as $s | ["Load balancers \(.t)", at($p.load_balancer_types; $s)]),
+          ($a.primary_ips[]? | {t: .type, l: .location.name} | . as $s | ["Primary IPs \(.t)", at($p.primary_ips; $s)]),
+          ($a.floating_ips[]? | {t: .type, l: .home_location.name} | . as $s | ["Floating IPs \(.t)", at($p.floating_ips; $s)]),
+          ($a.volumes[]? | ["Volumes", .size * ($p.volume.price_per_gb_month.net | tonumber)]),
+          ($a.images[]? | select(.type == "snapshot") | ["Snapshots", (.image_size // 0) * ($p.image.price_per_gb_month.net | tonumber)])
+        ] | group_by(.[0])[] | "\(.[0][0])\t\(map(.[1]) | add)\t\($p.currency)"' | bars ;;
   esac
 }
 
 tools() {
-  local t; for t in aws eksctl session-manager-plugin az bicep kubelogin gcloud kubectl helm k9s tofu gh git jq yq fzf rg bat tmux python3; do
+  local t; for t in aws eksctl session-manager-plugin az bicep kubelogin gcloud hcloud rclone kubectl helm k9s tofu fresh gh git jq yq fzf rg bat tmux python3; do
     command -v $t >/dev/null && printf '%s  ' $t
   done; echo
 }
@@ -174,6 +226,7 @@ tools() {
 cmd=${1:-help}; [ $# -gt 0 ] && shift
 case $cmd in
   login | use | region | k8s | cost | tools | tip | hello | help) $cmd "$@" ;;
+  names | regions) $cmd "$@" ;; # for the tab key
   whoami) whoami_ ;; ls) ls_ ;; -h | --help) help ;;
   *) die "unknown command $cmd. Try: cloud help" ;;
 esac

@@ -16,6 +16,15 @@ network of the last ten minutes; point at a graph to read a value. See
 
 ![CPU, memory and network of a sandbox](images/web-ui-usage.png)
 
+For a sandbox with a [browser](browser.md), it shows that too, next to the terminal.
+
+**Overview** lists all sandboxes and what they use. **Stop all** and **Delete all** show which ones
+and ask first; to delete, you type a word.
+
+**CSV** and **JSON** next to **Connections** download the whole connection log. **Export**
+next to **Settings** downloads the settings, so that you can [create the same sandbox
+again](tasks.md#create-the-same-sandbox-again).
+
 **Settings** changes the CPUs and memory of a sandbox. It gets them when it starts again;
 **Restart now** does that at once.
 
@@ -58,7 +67,8 @@ Send the token as `Authorization: Bearer TOKEN`.
 | `POST /api/sandboxes/NAME/net` | `{"action": "allow", "rules": ["example.com:443"]}` |
 | `POST /api/sandboxes/NAME/resize` | `{"cpus": 4, "memory": "8G", "restart": true}`; without `restart` it applies at the next start |
 | `POST /api/sandboxes/NAME/idle` | `{"timeout": "2h"}`, or `"never"` |
-| `GET /api/sandboxes/NAME/net/log` | |
+| `GET /api/sandboxes/NAME/net/log` | The last 200 connections; all with `?all=true` |
+| `GET /api/sandboxes/NAME/export` | Returns the settings as `{"config": "…"}`, without values of variables |
 | `GET /api/stats`, `GET /api/sandboxes/NAME/stats` | The numbers of `boxvm stats --json` |
 | `GET /api/hosts`, `GET /api/providers` | |
 | `POST /api/hosts` | `{"name": "big", "address": "root@203.0.113.7"}` or `{"name": "b1", "provider": "gcp", "options": {}}`; answers before the machine is ready |
@@ -68,5 +78,5 @@ Send the token as `Authorization: Bearer TOKEN`.
 To use a [remote machine](remote.md), add the header `X-Boxvm-Host: NAME`.
 
 Creating also accepts `cpus`, `memory`, `disk`, `user`, `workdir`, `mounts`,
-`hide`, `protect`, `deny`, `net`, `ports`, `env` and `idle_timeout`, with the same meaning as on
+`hide`, `protect`, `deny`, `net`, `ports`, `env`, `idle_timeout`, `clone`, `branch`, `depth`, `clone_dir` and `config` (the text of a `boxvm.toml`), with the same meaning as on
 the command line. Errors come back as `{"error": "…"}`.

@@ -1,0 +1,13 @@
+# A desktop with nothing but Chromium, for the browser profile.
+# Build: podman build -t ghcr.io/bigg01/boxvm-browser deploy/browser
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates chromium fonts-dejavu-core fonts-liberation fonts-noto-color-emoji fonts-noto-cjk openbox procps socat tigervnc-standalone-server util-linux \
+ && rm -rf /var/lib/apt/lists/* && useradd -m -u 1000 -s /bin/bash web
+COPY policies.json /etc/chromium/policies/managed/boxvm.json
+COPY start.html /usr/share/boxvm-browser/start.html
+COPY --chmod=755 boxvm-screen browse /usr/local/bin/
+ENV LANG=C.UTF-8 DISPLAY=:1
+USER web
+WORKDIR /home/web
+CMD ["bash"]

@@ -13,7 +13,7 @@ make build                          # static musl release binary; tests/*.sh use
 make check                          # lint, unit, e2e, cloud plugins and docs in parallel
 make lint                           # clippy, warnings are errors
 cargo test policy::                 # one module's unit tests, or give a test name
-cargo build --release && tests/e2e.sh net mcp    # only some scenarios: basic files net life mcp web code profile claude idle mcps
+cargo build --release && tests/e2e.sh net mcp    # only some scenarios: basic files net life mcp web code profile claude idle clone export all mcps
 make test-sdk PYTHON=/path/to/venv/bin/python    # both SDKs against real VMs
 make test-examples                  # or: tests/examples.sh go java
 make test-remote                    # remote machines, in a nested VM; tests/remote.sh providers needs no VM
@@ -63,7 +63,8 @@ One static binary plays every role: CLI, per-sandbox host daemon (`__daemon`), g
 
 - Files in `web/`, `profiles/`, `providers/` and `assets/logo.svg` are embedded with `include_str!`. A new file in `web/` needs a route in `serve.rs`, and a new top-level directory needs a `COPY` in `deploy/Containerfile`. `assets/prepare-host.sh` is embedded too, and `docs/src/prepare-machine.md` shows it. The logo is copied to `docs/theme/favicon.svg` and `docs/src/images/logo.svg`.
 - `deploy/k8s.yaml` and the chart in `deploy/helm/boxvm` must render the same objects; `make helm` checks it. `appVersion` follows `Cargo.toml`.
-- `deploy/cloud` builds the images of the `aws`, `azure` and `gcp` profiles; run `make image-cloud && tests/cloud.sh` after a change. Its prompt must never put text from files or git into `PS1` directly, because bash would run `$(...)` in it. The gcloud CLI is not in the image, for its license.
+- `deploy/cloud` builds the images of the `aws`, `azure`, `gcp` and `hetzner` profiles; run `make image-cloud && tests/cloud.sh` after a change. Its prompt must never put text from files or git into `PS1` directly, because bash would run `$(...)` in it. The gcloud CLI is not in the image, for its license.
+- `deploy/browser` is the image of the `browser` profile; `make image-browser && tests/browser.sh`. With `screen = true`, the web UI runs `boxvm-screen` in the guest and shows its VNC with `web/vendor/novnc.js` (noVNC `core/rfb.js`, bundled by esbuild as an ES module). Never give the guest access to the clipboard without a click.
 - The two SDKs have the same API and the same tools; change both, and `docs/src/sdk.md`.
 - `docs/src/examples.md` includes code by `ANCHOR` comments in the examples.
 - Plugin versions in `plugins/boxvm/.claude-plugin` and `.codex-plugin` match each other, independent of `Cargo.toml`. The release tag must match `Cargo.toml` and both SDKs, and `deploy/k8s.yaml` names the image version twice.
