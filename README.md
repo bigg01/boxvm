@@ -2,6 +2,17 @@
 
 # boxvm
 
+[![CI](https://github.com/bigg01/boxvm/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bigg01/boxvm/actions/workflows/ci.yml)
+[![Docs](https://github.com/bigg01/boxvm/actions/workflows/docs.yml/badge.svg?branch=main)](https://bigg01.github.io/boxvm/)
+[![License: MIT or Apache 2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue)](#license)
+[![Platform: Linux x86-64](https://img.shields.io/badge/platform-Linux%20x86--64-lightgrey)](docs/src/install.md)
+[![Buy me a coffee](https://img.shields.io/badge/buy%20me%20a%20coffee-PayPal-0070ba?logo=paypal)](https://paypal.me/bigg023)
+
+> **Created 100% with AI, and without support.** All code and documentation in
+> this project was made with AI. There is no support, no warranty and no promise
+> of fixes or updates. Use it at your own risk, and read the
+> [Security model](docs/src/security.md) first.
+
 Local microVM sandboxes for Linux, fully open source and rootless. Every sandbox
 is a real VM with its own kernel, and the **host** decides what it can reach.
 
@@ -74,11 +85,23 @@ $ make install    # build and install to ~/.local/bin
 $ make check      # lint, unit tests, tests with real VMs, docs
 ```
 
-To release, set the version in `Cargo.toml`, commit, and push a matching tag:
+To release, set the version in `Cargo.toml`, `sdk/python/pyproject.toml` and
+`sdk/typescript/package.json`, commit, and push a matching tag:
 
 ```console
 $ git tag v0.1.0 && git push origin v0.1.0
 ```
 
-GitHub Actions then runs every check and publishes the Linux binary and the
-Kubernetes image.
+GitHub Actions then runs the checks and publishes the Linux binary, both SDKs and
+the container image.
+
+## Buy me a coffee
+
+If boxvm is useful to you, you can [buy me a coffee](https://paypal.me/bigg023) with PayPal.
+It is a thank-you and does not buy support.
+
+## License
+
+Free for everyone to use, change and share, including commercially, under
+either the [MIT](LICENSE-MIT) or the [Apache 2.0](LICENSE-APACHE) license, as
+you prefer.

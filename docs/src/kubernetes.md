@@ -32,7 +32,8 @@ selector or a cluster that has only such nodes; boxvm does not choose nodes yet.
 
 ## Set up
 
-1. Build the image and push it to a registry your cluster can pull from:
+1. Use the released image, `ghcr.io/bigg01/boxvm:0.1.0`, as `IMAGE` below. Or build
+   your own and push it to a registry your cluster can pull from:
 
    ```console
    $ make push IMAGE=registry.example.com/boxvm:0.1.0

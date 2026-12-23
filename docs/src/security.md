@@ -1,6 +1,6 @@
 # Security model
 
-boxvm is new and has not been audited. It is built to contain code you do not
+boxvm is new, was created entirely with AI and has not been audited. It is built to contain code you do not
 trust, but do not make it your only defence against a determined attacker.
 
 ## What it protects against

@@ -1,0 +1,141 @@
+/* Makes the book look like the web UI. The colors are those of web/style.css.
+   Light and Navy are the only themes offered; the others map to one of them. */
+:root {
+  --mono-font: ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, monospace;
+  --sidebar-target-width: 270px;
+  --radius: 6px;
+  /* The terminal is dark in both themes. */
+  --term-bg: #101413;
+  --term-fg: #dfe6e3;
+  --term-dim: #93a09b;
+  --term-accent: #45c3a1;
+  --term-string: #e3c78a;
+}
+
+html:is(.light, .rust), html:not(.js) {
+  --bg: #f4f6f5;
+  --panel: #ffffff;
+  --line: #d9dfdc;
+  --fg: #1a211f;
+  --dim: #5a6662;
+  --accent: #0b7259;
+  --bad: #b3372b;
+  --search-mark-bg: #b9e5d8;
+  --overlay-bg: rgb(0 0 0 / .2);
+  --color-scheme: light;
+}
+html:is(.navy, .coal, .ayu) {
+  --bg: #131716;
+  --panel: #1b201f;
+  --line: #2e3634;
+  --fg: #e4eae7;
+  --dim: #93a09b;
+  --accent: #45c3a1;
+  --bad: #f08a7e;
+  --search-mark-bg: #45c3a1;
+  --overlay-bg: rgb(0 0 0 / .45);
+  --color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  html:not(.js) {
+    --bg: #131716;
+    --panel: #1b201f;
+    --line: #2e3634;
+    --fg: #e4eae7;
+    --dim: #93a09b;
+    --accent: #45c3a1;
+    --bad: #f08a7e;
+    --color-scheme: dark;
+  }
+}
+html:is(.light, .rust, .navy, .coal, .ayu), html:not(.js) {
+  --sidebar-bg: var(--bg);
+  --sidebar-fg: var(--fg);
+  --sidebar-non-existant: var(--dim);
+  --sidebar-active: var(--accent);
+  --sidebar-spacer: var(--line);
+  --sidebar-header-border-color: var(--accent);
+  --scrollbar: var(--dim);
+  --icons: var(--dim);
+  --icons-hover: var(--accent);
+  --links: var(--accent);
+  --inline-code-color: var(--fg);
+  --theme-popup-bg: var(--panel);
+  --theme-popup-border: var(--line);
+  --theme-hover: var(--bg);
+  --quote-bg: var(--panel);
+  --quote-border: var(--line);
+  --warning-border: var(--bad);
+  --table-border-color: var(--line);
+  --table-header-bg: transparent;
+  --table-alternate-bg: transparent;
+  --searchbar-border-color: var(--line);
+  --searchbar-bg: var(--panel);
+  --searchbar-fg: var(--fg);
+  --searchbar-shadow-color: transparent;
+  --searchresults-header-fg: var(--dim);
+  --searchresults-border-color: var(--line);
+  --searchresults-li-bg: var(--panel);
+  --footnote-highlight: var(--accent);
+}
+#mdbook-theme-rust, #mdbook-theme-coal, #mdbook-theme-ayu { display: none; }
+
+body { font-family: system-ui, sans-serif; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Sidebar */
+.sidebar { border-inline-end: 1px solid var(--line); }
+.sidebar-scrollbox::before {
+  content: "boxvm";
+  display: block;
+  padding: 4px 8px 12px 38px;
+  background: url("../images/logo.svg") 6px 4px / 24px no-repeat;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 24px;
+}
+.chapter li.chapter-item { margin-block-start: 1px; line-height: 1.4; }
+.chapter li .chapter-link-wrapper > a { flex: 1; padding: 6px 8px; border: 1px solid transparent; border-radius: var(--radius); }
+.chapter li .chapter-link-wrapper > a.active { color: var(--fg); background: var(--panel); border-color: var(--line); }
+.chapter li.part-title { margin-block: 14px 4px; padding-inline-start: 9px; color: var(--dim); font-size: 13px; font-weight: 600; }
+
+/* Top bar */
+#mdbook-menu-bar { border-block-end: 1px solid var(--line); }
+.menu-title { font-size: 15px; font-weight: 600; }
+.theme-popup, #mdbook-searchbar { border-radius: var(--radius); }
+
+/* Text */
+.content main { line-height: 1.55; }
+.content main > :is(h2, h3) { margin-block-start: 1.8em; }
+.content :is(h1, h2, h3) a.header { color: var(--fg); }
+.content img[src$=".png"] { border: 1px solid var(--line); border-radius: var(--radius); }
+blockquote { margin-inline: 0; padding: 2px 16px; border: 1px solid var(--line); border-inline-start: 3px solid var(--accent); border-radius: var(--radius); }
+:not(pre) > code { padding: 1px 5px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; overflow-wrap: anywhere; }
+a:hover > code { border-color: var(--accent); }
+.mermaid { padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow-x: auto; text-align: center; }
+
+/* Tables: only lines between rows, as in the rule list */
+.table-wrapper table { width: 100%; margin-inline: 0; }
+.content table :is(td, th) { padding: 7px 14px 7px 0; border: 0; text-align: start; vertical-align: top; }
+.content table tr { border: 0; border-block-end: 1px solid var(--line); }
+.content table thead { border: 0; }
+.content table thead th { color: var(--dim); font-size: 13px; font-weight: 600; }
+
+/* Code looks like the terminal */
+pre > code.hljs, pre > code { display: block; padding: 12px 14px; background: var(--term-bg); color: var(--term-fg); border: 1px solid var(--line); border-radius: var(--radius); }
+pre > .buttons { color: var(--term-dim); }
+pre > .buttons :is(button, a) { background: var(--term-bg); border-color: transparent; }
+html pre > .buttons .clip-button::before { filter: invert(67%) sepia(8%) saturate(300%) hue-rotate(110deg); }
+pre .hljs-comment, pre .hljs-quote, pre .hljs-meta { color: var(--term-dim); }
+pre :is(.hljs-keyword, .hljs-built_in, .hljs-section, .hljs-attr, .hljs-attribute, .hljs-name, .hljs-selector-tag, .hljs-type, .hljs-title) { color: var(--term-accent); }
+pre :is(.hljs-string, .hljs-number, .hljs-literal, .hljs-regexp, .hljs-symbol, .hljs-bullet) { color: var(--term-string); }
+pre :is(.hljs-variable, .hljs-params, .hljs-subst, .hljs-template-variable, .hljs-meta .bash) { color: var(--term-fg); }
+
+@media (min-width: 1100px) {
+  #mdbook-sidebar-toggle-anchor:checked ~ .page-wrapper .menu-title, .sidebar-visible .menu-title { visibility: hidden; } /* the sidebar shows the name */
+}
+
+@media print {
+  .sidebar-scrollbox::before { content: none; }
+  pre > code.hljs, pre > code { border: 1px solid #999; background: #fff; color: #000; }
+}

@@ -23,7 +23,7 @@ make test-k8s                       # installs into the CURRENT kubectl context;
 - e2e needs KVM, `/dev/vhost-vsock`, podman and internet access. Scenarios run in parallel and must stay independent.
 - One Python SDK test: `cd sdk/python && python -m unittest tests.test_sdk.SdkTest.test_run`. One TypeScript test: `cd sdk/typescript && npx tsc && node --test --test-name-pattern=timeout "test/*.test.js"`. Both use the `boxvm` in `PATH`; put `target/x86_64-unknown-linux-musl/release` first. Adapter tests in Python are skipped if the framework is not installed.
 - `make example` and `make ask` start real Claude Code sessions on the user's account.
-- CI runs lint, unit, e2e and the image build, but not the SDK, example or Kubernetes tests.
+- CI runs lint, unit, e2e, SDK tests and the image build, but not the example or Kubernetes tests.
 
 ## Architecture
 
@@ -53,4 +53,4 @@ One static binary plays every role: CLI, per-sandbox host daemon (`__daemon`), g
 - Files in `web/` and `assets/logo.svg` are embedded with `include_str!` and routed by hand in `serve.rs`: a new file needs a route, and a new top-level directory needs a `COPY` in `deploy/Containerfile`. The logo is copied to `docs/theme/favicon.svg` and `docs/src/images/logo.svg`.
 - The two SDKs have the same API and the same tools; change both, and `docs/src/sdk.md`.
 - `docs/src/examples.md` includes code by `ANCHOR` comments in the examples.
-- Plugin versions in `plugins/boxvm/.claude-plugin` and `.codex-plugin` match each other, independent of `Cargo.toml`. The release tag must match `Cargo.toml`, and `deploy/k8s.yaml` names the image version twice.
+- Plugin versions in `plugins/boxvm/.claude-plugin` and `.codex-plugin` match each other, independent of `Cargo.toml`. The release tag must match `Cargo.toml` and both SDKs, and `deploy/k8s.yaml` names the image version twice.
