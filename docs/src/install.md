@@ -38,7 +38,7 @@ boxvm keeps its data in `~/.local/share/boxvm`.
 ## Windows (WSL 2)
 
 > Not tested yet. The WSL 2 kernel has every feature boxvm needs, so it should
-> work on Windows 11. Reports are welcome.
+> work on Windows 11.
 
 You need Windows 11 on an Intel or AMD processor. Windows 10 and ARM processors
 do not give WSL the virtualization support boxvm needs.
