@@ -28,6 +28,8 @@ pub struct FileConfig {
     pub protect: Vec<String>,
     pub ports: Vec<String>,
     pub env: std::collections::BTreeMap<String, String>,
+    /// Such as `30m` or `never`.
+    pub idle_timeout: Option<String>,
     pub network: NetConfig,
 }
 
@@ -55,7 +57,7 @@ impl FileConfig {
                 }
             }
         }
-        for (a, b) in [(&mut self.image, top.image), (&mut self.memory, top.memory), (&mut self.disk, top.disk), (&mut self.user, top.user), (&mut self.workdir, top.workdir)] {
+        for (a, b) in [(&mut self.image, top.image), (&mut self.memory, top.memory), (&mut self.disk, top.disk), (&mut self.user, top.user), (&mut self.workdir, top.workdir), (&mut self.idle_timeout, top.idle_timeout)] {
             *a = b.or(a.take());
         }
         for (a, b) in [(&mut self.mounts, top.mounts), (&mut self.hide, top.hide), (&mut self.protect, top.protect), (&mut self.ports, top.ports),
@@ -104,7 +106,42 @@ pub struct Sandbox {
     pub env: Vec<(String, String)>,
     pub mounts: Vec<Mount>,
     pub ports: Vec<Port>,
+    /// Stop after this long without activity; 0 is never.
+    #[serde(default)]
+    pub idle_secs: Option<u64>,
     pub network: Policy,
+}
+
+pub const DEFAULT_IDLE_SECS: u64 = 15 * 60;
+
+/// `90s`, `15m`, `2h`, `1d` or `never`, in seconds.
+pub fn parse_idle(s: &str) -> Result<u64> {
+    let s = s.trim();
+    if s == "never" {
+        return Ok(0);
+    }
+    let unit = match s.chars().last() {
+        Some('s') => 1,
+        Some('m') => 60,
+        Some('h') => 3600,
+        Some('d') => 86400,
+        _ => 0,
+    };
+    let n = s.get(..s.len().saturating_sub(1)).and_then(|n| n.parse::<u64>().ok()).and_then(|n| n.checked_mul(unit)).unwrap_or(0);
+    if n == 0 {
+        bail!("invalid idle timeout {s:?}: use a time such as 30m or 2h, or `never`");
+    }
+    Ok(n)
+}
+
+pub fn show_idle(secs: u64) -> String {
+    match secs {
+        0 => "never".into(),
+        n if n % 86400 == 0 => format!("{}d", n / 86400),
+        n if n % 3600 == 0 => format!("{}h", n / 3600),
+        n if n % 60 == 0 => format!("{}m", n / 60),
+        n => format!("{n}s"),
+    }
 }
 
 pub fn data_dir() -> Result<PathBuf> {
@@ -158,6 +195,23 @@ impl Sandbox {
         let p = sandbox_dir(name)?.join("sandbox.json");
         let b = fs::read(&p).with_context(|| format!("no sandbox named {name:?}"))?;
         serde_json::from_slice(&b).with_context(|| format!("parsing {}", p.display()))
+    }
+
+    pub fn idle(&self) -> u64 {
+        self.idle_secs.unwrap_or(DEFAULT_IDLE_SECS)
+    }
+
+    /// Fill in the default for a new sandbox. An ephemeral one would lose its
+    /// disk when it stops, so it only does that if someone asked for it.
+    pub fn settle_idle(&mut self, ephemeral: bool) -> Result<()> {
+        if self.idle_secs.is_none() {
+            self.idle_secs = Some(match std::env::var("BOXVM_IDLE_TIMEOUT") {
+                _ if ephemeral => 0,
+                Ok(v) if !v.is_empty() => parse_idle(&v).context("in BOXVM_IDLE_TIMEOUT")?,
+                _ => DEFAULT_IDLE_SECS,
+            });
+        }
+        Ok(())
     }
 
     /// Atomic, because a running daemon re-reads this for every connection.
@@ -277,6 +331,17 @@ pub fn guard_state(mounts: &mut [Mount], state: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_times() {
+        for (s, n) in [("90s", 90), ("15m", 900), ("2h", 7200), ("1d", 86400), ("never", 0)] {
+            assert_eq!(parse_idle(s).unwrap(), n);
+            assert_eq!(parse_idle(&show_idle(n)).unwrap(), n);
+        }
+        for s in ["", "15", "0m", "-1m", "m", "1.5h", "99999999999999999999d", "9999999999999999999d", "5€"] {
+            assert!(parse_idle(s).is_err(), "{s}");
+        }
+    }
 
     #[test]
     fn sizes_and_ports() {

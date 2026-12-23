@@ -71,6 +71,11 @@ function render() {
   $('toggle').textContent = busy.has(b.name) ? 'Working…' : on ? 'Stop' : 'Start';
   $('toggle').disabled = $('delete').disabled = busy.has(b.name);
   $('default').value = b.network.default;
+  // Its value may be one that only the command line offers. An open menu stays as it is.
+  if (document.activeElement !== $('idle')) {
+    $('idle').replaceChildren(...[...new Set([b.idle_timeout, '15m', '1h', '4h', '1d', 'never'])].map((t) => el('option', { textContent: t })));
+    $('idle').value = b.idle_timeout;
+  }
   const rule = (action) => (r) => el('li', {},
     el('span', { className: 'verdict ' + action, textContent: action === 'allow' ? 'Allow' : 'Deny' }), el('code', { textContent: r }),
     el('button', { textContent: 'Remove', onclick: () => net('remove', [r]) }));
@@ -179,6 +184,71 @@ $('delete').onclick = () => {
   const name = current;
   if (confirm(`Delete ${name} and everything on its disk?`)) act(name, () => { closeTerminal(); return api(`/sandboxes/${name}`, 'DELETE'); });
 };
+// Ways to reach a sandbox from outside this page: [title, note, text].
+function snippets(b) {
+  const k8s = info.backend === 'kubernetes', n = b.name;
+  const cli = 'boxvm' + (k8s ? ' --k8s' : place && ` --host=${place}`);
+  const list = (a) => a.join(', ') || 'none';
+  const env = k8s ? 'Run it with BOXVM_K8S=true. ' : '';
+  return [
+    ['Terminal', 'Opens a shell, and starts the sandbox if needed.', `${cli} shell ${n}`],
+    ['Run one command', '', `${cli} exec ${n} -- uname -a`],
+    ['VS Code or VSCodium', 'Needs the Remote - SSH extension. The first time, this installs an SSH server in the sandbox.', `${cli} code ${n}`],
+    ['SSH', 'Prints an address for ssh, scp and other editors.', `${cli} code --editor none ${n}`],
+    ['Python SDK', env, `from boxvm import Boxvm
+
+with Boxvm(${place && `host="${place}"`}) as boxvm:
+    sandbox = boxvm.get("${n}")
+    print(sandbox.run("uname -a").stdout)`],
+    ['TypeScript SDK', env, `import { Boxvm } from 'boxvm';
+
+const boxvm = await Boxvm.connect(${place && `{ host: '${place}' }`});
+const sandbox = await boxvm.get('${n}');
+console.log((await sandbox.run('uname -a')).stdout);
+await boxvm.close();`],
+    ['Description', 'For a ticket, a chat or a prompt.', [
+      `boxvm sandbox "${n}"${k8s ? ' on Kubernetes' : place && ` on ${place}`}`,
+      `- Image: ${b.image}`,
+      `- Size: ${b.cpus} CPU, ${size(b.memory_mib)} memory`,
+      `- Network: ${b.network.default} by default; allowed: ${list(b.network.allow)}; denied: ${list(b.network.deny)}`,
+      `- Shared directories: ${list(b.mounts.map((m) => `${m.source} as ${m.target}${m.read_only ? ' (read-only)' : ''}`))}`,
+      `- Published ports: ${list(b.ports.map((p) => `${p.host} to ${p.guest}`))}`,
+      `- Open a shell: ${cli} shell ${n}`,
+    ].join('\n')],
+  ];
+}
+
+async function copy(text, button) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Browsers offer the clipboard API only on HTTPS and localhost.
+    const t = el('textarea', { value: text });
+    button.after(t);
+    t.select();
+    const ok = document.execCommand('copy');
+    t.remove();
+    if (!ok) return toast('Could not copy. Select the text instead.');
+  }
+  button.textContent = 'Copied';
+  setTimeout(() => { button.textContent = 'Copy'; }, 1500);
+}
+
+$('connect').onclick = () => {
+  const b = box();
+  $('connect-name').textContent = b.name;
+  $('connect-where').textContent = 'Run these on a computer where boxvm is installed' + (info.backend === 'kubernetes' ? ' and kubectl uses this cluster.' : place ? ` and knows the machine ${place}.` : ': the one that runs this web UI.');
+  $('snippets').replaceChildren(...snippets(b).map(([title, note, text]) => el('section', {},
+    el('header', {}, el('h3', { textContent: title }), el('button', { textContent: 'Copy', ariaLabel: `Copy: ${title}`, onclick: (e) => copy(text, e.target) })),
+    ...(note ? [el('p', { textContent: note })] : []), el('pre', { textContent: text }))));
+  $('connections').showModal();
+};
+$('connect-close').onclick = () => $('connections').close();
+$('idle').onchange = (e) => {
+  const timeout = e.target.value;
+  e.target.blur();
+  act(current, () => api(`/sandboxes/${current}/idle`, 'POST', { timeout }));
+};
 $('default').onchange = (e) => net('default', [e.target.value]);
 $('add-rule').onsubmit = async (e) => {
   e.preventDefault();
@@ -200,7 +270,7 @@ $('create').querySelector('form').onsubmit = async (e) => {
   const text = (k) => f.get(k).trim();
   const lines = (k) => text(k).split(k === 'mounts' ? '\n' : /\s+/).map((s) => s.trim()).filter(Boolean);
   const req = { name: text('name'), allow: lines('allow'), mounts: lines('mounts'), ports: lines('ports') };
-  for (const k of ['profile', 'image', 'memory', 'disk']) if (text(k)) req[k] = text(k);
+  for (const k of ['profile', 'image', 'memory', 'disk', 'idle_timeout']) if (text(k)) req[k] = text(k);
   if (text('cpus')) req.cpus = +text('cpus');
   $('submit').disabled = true;
   $('submit').textContent = 'Creating…';

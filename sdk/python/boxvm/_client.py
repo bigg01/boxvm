@@ -137,15 +137,18 @@ class Boxvm:
         disk: str | None = None,
         user: str | None = None,
         workdir: str | None = None,
+        idle_timeout: str | None = None,
     ) -> Sandbox:
         """Create and start a sandbox. As a context manager, it deletes itself.
 
         Options mean the same as for ``boxvm create``. There is no network
         without ``allow``, for example ``["@pypi", "api.example.com:443"]``.
+        The sandbox stops after 15 minutes without activity, or ``idle_timeout``
+        such as ``"2h"`` or ``"never"``, and starts again when it is used.
         """
         name = name or f"sdk-{secrets.token_hex(6)}"
         spec = {
-            "name": name, "profile": profile, "image": image, "cpus": cpus, "memory": memory, "disk": disk, "user": user, "workdir": workdir,
+            "name": name, "profile": profile, "image": image, "cpus": cpus, "memory": memory, "disk": disk, "user": user, "workdir": workdir, "idle_timeout": idle_timeout,
             "allow": list(allow), "deny": list(deny), "mounts": list(mounts), "hide": list(hide),
             "protect": list(protect), "ports": list(ports), "env": dict(env or {}),
         }

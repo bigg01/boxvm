@@ -13,7 +13,7 @@ make build                          # static musl release binary; tests/*.sh use
 make check                          # lint, unit, e2e, cloud plugins and docs in parallel
 make lint                           # clippy, warnings are errors
 cargo test policy::                 # one module's unit tests, or give a test name
-cargo build --release && tests/e2e.sh net mcp    # only some scenarios: basic files net life mcp web code profile claude
+cargo build --release && tests/e2e.sh net mcp    # only some scenarios: basic files net life mcp web code profile claude idle
 make test-sdk PYTHON=/path/to/venv/bin/python    # both SDKs against real VMs
 make test-examples                  # or: tests/examples.sh go java
 make test-remote                    # remote machines, in a nested VM; tests/remote.sh providers needs no VM

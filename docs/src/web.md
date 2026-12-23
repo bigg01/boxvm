@@ -10,6 +10,12 @@ boxvm web UI: http://127.0.0.1:7777/#token=…
 Open the printed link. You can create sandboxes, use a terminal, edit network
 rules and watch connections. A connection that no rule allows has an **Allow** button.
 
+**Connect** shows how to reach a sandbox from outside the browser, each with a **Copy**
+button: a shell, one command, VS Code, SSH, the Python and TypeScript SDKs, and a
+description of the sandbox to paste into a ticket or a prompt.
+
+![Commands and code to connect to a sandbox, with copy buttons](images/web-ui-connect.png)
+
 A new sandbox can start from a **Template**: a [profile](profiles.md), such as `claude`,
 that sets the image and permissions.
 
@@ -41,6 +47,7 @@ Send the token as `Authorization: Bearer TOKEN`.
 | `GET /api/sandboxes/NAME/files?path=/a/b` | Returns the file, up to 64 MiB |
 | `PUT /api/sandboxes/NAME/files?path=/a/b` | The file's content |
 | `POST /api/sandboxes/NAME/net` | `{"action": "allow", "rules": ["example.com:443"]}` |
+| `POST /api/sandboxes/NAME/idle` | `{"timeout": "2h"}`, or `"never"` |
 | `GET /api/sandboxes/NAME/net/log` | |
 
 | `GET /api/hosts`, `GET /api/providers` | |
@@ -51,5 +58,5 @@ Send the token as `Authorization: Bearer TOKEN`.
 To use a [remote machine](remote.md), add the header `X-Boxvm-Host: NAME`.
 
 Creating also accepts `cpus`, `memory`, `disk`, `user`, `workdir`, `mounts`,
-`hide`, `protect`, `deny`, `net`, `ports` and `env`, with the same meaning as on
+`hide`, `protect`, `deny`, `net`, `ports`, `env` and `idle_timeout`, with the same meaning as on
 the command line. Errors come back as `{"error": "…"}`.

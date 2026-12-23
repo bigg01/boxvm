@@ -51,6 +51,8 @@ impl ClusterArgs {
 }
 
 const RUNNER: &str = "vm";
+/// Phases of a pod whose sandbox has stopped by itself.
+const FINISHED: [&str; 2] = ["Succeeded", "Failed"];
 const UID: u32 = 1000;
 
 fn pod_name(name: &str) -> String {
@@ -167,7 +169,8 @@ impl Cluster {
             "spec": {
                 "automountServiceAccountToken": false,
                 "enableServiceLinks": false,
-                "restartPolicy": "Always",
+                // The daemon ends without an error when the sandbox is idle or shut down.
+                "restartPolicy": "OnFailure",
                 "terminationGracePeriodSeconds": 20,
                 "initContainers": [
                     {"name": "tools", "image": self.0.runner_image, "command": ["cp", "/usr/local/bin/boxvm", "/boxvm-tools/boxvm"],
@@ -193,7 +196,11 @@ impl Cluster {
     pub fn start(&self, name: &str) -> Result<()> {
         let (sb, ephemeral) = self.load(name)?;
         let pod = format!("pod/{}", pod_name(name));
-        let phase = self.get(&["get", &pod, "--ignore-not-found", "-o", "jsonpath={.metadata.deletionTimestamp}{.status.conditions[?(@.type=='Ready')].status}"])?;
+        let phase = self.get(&["get", &pod, "--ignore-not-found", "-o", "jsonpath={.status.phase}|{.metadata.deletionTimestamp}{.status.conditions[?(@.type=='Ready')].status}"])?;
+        let (kind, phase) = phase.split_once('|').unwrap_or_default();
+        if FINISHED.contains(&kind) && phase == "False" {
+            self.get(&["delete", &pod, "--ignore-not-found", "--timeout=60s"])?;
+        }
         if phase == "True" {
             return Ok(());
         }
@@ -245,7 +252,8 @@ impl Cluster {
 
     pub fn is_running(&self, name: &str) -> Result<bool> {
         self.load(name)?;
-        Ok(!self.get(&["get", "pod", &pod_name(name), "--ignore-not-found", "-o", "name"])?.trim().is_empty())
+        let phase = self.get(&["get", "pod", &pod_name(name), "--ignore-not-found", "-o", "jsonpath={.status.phase}"])?;
+        Ok(!phase.is_empty() && !FINISHED.contains(&phase.as_str()))
     }
 
     pub fn list(&self) -> Result<Vec<(Sandbox, String)>> {
@@ -257,6 +265,9 @@ impl Cluster {
         for p in get("pods")? {
             let ready = p["status"]["conditions"].as_array().into_iter().flatten().any(|c| c["type"] == "Ready" && c["status"] == "True");
             let s = if !p["metadata"]["deletionTimestamp"].is_null() { "stopping" } else if ready { "running" } else { "starting" };
+            if FINISHED.contains(&p["status"]["phase"].as_str().unwrap_or("")) {
+                continue;
+            }
             status.insert(p["metadata"]["labels"]["boxvm.dev/sandbox"].as_str().unwrap_or("").to_string(), s);
         }
         Ok(get("secrets")?.iter().filter_map(|s| from_secret(s).ok())

@@ -1,0 +1,112 @@
+# Command reference
+
+`boxvm COMMAND --help` prints the options of your version. `boxvm --version` tells
+you which one you have. The same commands work as `kubectl boxvm` on a
+[cluster](kubernetes.md#as-a-kubectl-plugin).
+
+## Commands
+
+**Run things**
+
+| Command | What it does |
+|---|---|
+| `run [OPTIONS] [-- COMMAND]` | Create a sandbox, run a command or a shell in it, then delete it. `--name NAME` keeps it |
+| `create [OPTIONS] NAME` | Define a sandbox without starting it |
+| `exec NAME -- COMMAND` | Run a command; starts the sandbox if needed. Options: `-u USER`, `-w DIRECTORY`, `-e NAME=VALUE` |
+| `shell NAME` | Open a shell; starts the sandbox if needed |
+| `claude [OPTIONS] [-- ARGUMENTS]` | Run [Claude Code](profiles.md#claude-code) on the current directory |
+| `code [NAME]` | Open in an [editor](editors.md). `--editor none` only prints the SSH address |
+
+**Manage sandboxes**
+
+| Command | What it does |
+|---|---|
+| `ls [--json]` | List sandboxes |
+| `start NAME`, `stop NAME` | Start it, or shut it down and keep its disk |
+| `rm [-f] NAME...` | Delete sandboxes and their disks. `-f` also deletes running ones |
+| `cp SOURCE TARGET` | Copy into the directory `TARGET`. One side is `NAME:/path` |
+| `inspect NAME` | Print the full definition as JSON |
+| `idle NAME [TIME]` | Show or set the [idle timeout](config.md#stop-when-idle) |
+| `console NAME` | Print the kernel messages of the VM |
+
+**Network rules**
+
+| Command | What it does |
+|---|---|
+| `net NAME` | Print the rules |
+| `net NAME allow RULE...` | Add allow rules |
+| `net NAME deny RULE...` | Add deny rules, which win |
+| `net NAME remove RULE...` | Remove rules of either kind |
+| `net NAME default allow` or `deny` | What happens when no rule matches |
+| `net NAME log` | Connection attempts. Options: `-f` follow, `-d` only denied, `--last N`, `--json` |
+| `net NAME presets` | List the presets |
+
+**Interfaces and setup**
+
+| Command | What it does |
+|---|---|
+| `tui` | [Terminal UI](tui.md) |
+| `serve [--listen ADDRESS:PORT]` | [Web UI and HTTP API](web.md), by default on `127.0.0.1:7777` |
+| `mcp` | Tools for [coding agents](agents.md). Options: `--allow-mount`, `--allow`, `--sandbox` |
+| `profile`, `profile show NAME`, `profile new NAME [--from OTHER]` | [Profiles](profiles.md), also called templates |
+| `host ls`, `add`, `create`, `start`, `stop`, `rm`, `setup`, `providers` | [Remote machines](remote.md) |
+| `setup` | Download or update the guest kernel |
+| `prune` | Delete image disks that no sandbox uses |
+| `completion SHELL` | Print a [completion script](install.md) |
+
+## Options of run, create, claude and code
+
+| Option | Default | |
+|---|---|---|
+| `-i`, `--image IMAGE` | Debian with git and curl | Any container image |
+| `--pull` | | Look for a newer image |
+| `--profile NAME`, `--template NAME` | | Start from a [profile](profiles.md) |
+| `-c`, `--config FILE` | `./boxvm.toml`, if it exists | [Settings file](config.md#boxvmtoml) |
+| `--no-config` | | Ignore `./boxvm.toml` |
+| `--cpus N` | 4, or fewer if your machine has fewer | |
+| `-m`, `--memory SIZE` | `2G` | At least `128M` |
+| `--disk SIZE` | `20G` | At least the size of the image |
+| `-v`, `--mount DIRECTORY[:PATH][:ro]` | | [Share a directory](files.md) |
+| `--hide PATH` | | Make a shared path look empty |
+| `--protect PATH` | | Make a shared path read-only |
+| `-a`, `--allow RULE` | | [Allow connections](network.md) |
+| `--deny RULE` | | Refuse connections; wins over `--allow` |
+| `--net allow` or `deny` | `deny` | When no rule matches |
+| `-p`, `--publish [ADDRESS:]PORT[:PORT]` | | [Publish a port](network.md#publish-a-port) |
+| `-e`, `--env NAME[=VALUE]` | | Set a variable, or copy it from your shell |
+| `-u`, `--user USER` | The image's user | |
+| `-w`, `--workdir PATH` | The first shared directory | |
+| `--idle-timeout TIME` | `15m` | Such as `90s`, `2h`, `1d` or `never` |
+
+You can repeat `-v`, `--hide`, `--protect`, `-a`, `--deny`, `-p` and `-e`.
+Sandbox names have up to 40 letters, digits, `-` and `_`.
+
+## Options before the command
+
+| Option | |
+|---|---|
+| `--host NAME` | Use a [remote machine](remote.md) |
+| `--k8s` | Use a [Kubernetes cluster](kubernetes.md) |
+| `--context`, `-n` or `--namespace`, `--runner-image`, `--storage-class` | Details for Kubernetes |
+
+They come before the command: `boxvm --host big ls`.
+
+## Environment variables
+
+| Variable | Same as, or meaning |
+|---|---|
+| `BOXVM_HOST` | `--host` |
+| `BOXVM_K8S=true` | `--k8s` |
+| `BOXVM_CONTEXT`, `BOXVM_NAMESPACE`, `BOXVM_RUNNER_IMAGE`, `BOXVM_STORAGE_CLASS` | The options of the same names |
+| `BOXVM_IDLE_TIMEOUT` | Idle timeout of new sandboxes |
+| `BOXVM_TOKEN` | Token of `boxvm serve`, and for the SDKs |
+| `BOXVM_URL` | Server that the SDKs use |
+| `XDG_DATA_HOME` | Where sandboxes and images are stored, instead of `~/.local/share` |
+| `XDG_CONFIG_HOME` | Where profiles are stored, instead of `~/.config` |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 to 124, 126 and up | From your command. 128 plus a number means that a signal ended it: 137 is a kill, often for lack of memory |
+| 125 | boxvm itself failed, for example because the sandbox does not exist or the program was not found |

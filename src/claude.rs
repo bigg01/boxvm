@@ -32,7 +32,7 @@ pub fn main(be: &Backend, name: Option<String>, mut opts: Create, args: Vec<Stri
     let tty = client::interactive();
     let code = be.exec(&name, tty, ExecArgs { command, env, ..Default::default() })?;
     if tty {
-        note(format!("{name} keeps running; stop it with: boxvm{} stop {name}", be.0.as_ref().map(|p| p.flag()).unwrap_or_default()));
+        note(format!("{name} stops when it is idle; to stop it now: boxvm{} stop {name}", be.0.as_ref().map(|p| p.flag()).unwrap_or_default()));
     }
     Ok(code)
 }

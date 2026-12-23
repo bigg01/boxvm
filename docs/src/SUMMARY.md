@@ -8,6 +8,8 @@
 
 # Guides
 
+- [Everyday tasks](tasks.md)
+- [Manage sandboxes](manage.md)
 - [Control the network](network.md)
 - [Share files](files.md)
 - [Images, resources and boxvm.toml](config.md)
@@ -20,11 +22,13 @@
   - [Skills and example prompts](prompts.md)
 - [Python and TypeScript SDK](sdk.md)
 - [Examples](examples.md)
+- [CI/CD](ci.md)
 - [Remote machines and clouds](remote.md)
 - [Kubernetes](kubernetes.md)
 
 # Reference
 
+- [Command reference](cli.md)
 - [Security model](security.md)
 - [Threat model](threat-model.md)
 - [Compared with other tools](comparison.md)

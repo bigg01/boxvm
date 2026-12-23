@@ -28,6 +28,28 @@ t_code() {
   printf '#!/bin/sh\necho "$@" > %s/ide\n' "$T" > "$HOME/bin/openide"; chmod +x "$HOME/bin/openide"
   check "local IDE" "boxvm shell $n" "$(PATH=$HOME/bin:$PATH box code --editor openide)"; sleep .3; check "IDE gets the project" "$p" "$(cat "$T/ide")"
 }
+t_idle() { # each scenario has its own sandbox, and they wait at the same time
+  mk() { box create $ID-i$1 --no-config -i $IMG -m 256M --idle-timeout 4s "${@:2}" >/dev/null; box exec $ID-i$1 -- sh -c 'echo keep > /root/f; sync'; }
+  st() { box ls | awk -v n=$ID-i$1 '$1 == n {print $2}'; }
+  mk 1 & mk 2 & mk 3 & mk 4 -p 18097:80 & mk 5 & wait
+  timeout 25 script -qec "$B exec $ID-i1 -- cat" /dev/null < <(sleep 25) > "$T/idle1" 2>&1 &
+  (box exec $ID-i2 -- sh -c 'sleep 11; echo survived' > "$T/idle2") &
+  box exec $ID-i3 -- sh -c '(while :; do :; done) >/dev/null 2>&1 </dev/null &'
+  box idle $ID-i5 never
+  box exec $ID-i4 -- sh -c 'setsid sh -c "while :; do echo hi | nc -l -p 80; done" >/dev/null 2>&1 </dev/null &'
+  for i in $(seq 10); do curl -s -m1 --http0.9 http://127.0.0.1:18097/ >/dev/null; sleep 1; done
+  check "idle: a published port in use" running "$(st 4)"; check "idle: background work" running "$(st 3)"; check "idle: changed to never" running "$(st 5)"
+  sleep 1.5; check "idle: a silent command is not cut off" survived "$(cat "$T/idle2")"
+  check "idle: a forgotten terminal does not count" stopped "$(st 1)"; check "idle: it says why" "after 4s without activity" "$(cat "$T/idle1")"
+  check "idle: starts again with its disk" keep "$(box exec $ID-i1 -- cat /root/f)"
+  sleep 8; check "idle: stops when the work is done" stopped "$(st 2)"
+  mk 8; for i in $(seq 80); do sleep .1; [ -S "$XDG_RUNTIME_DIR/boxvm/$ID-i8/ctl.sock" ] || break; done
+  check "idle: rm while it stops" "[]" "[$(box rm -f $ID-i8)]"; mk 9; for i in $(seq 80); do sleep .1; [ -S "$XDG_RUNTIME_DIR/boxvm/$ID-i9/ctl.sock" ] || break; done
+  check "idle: a command while it stops" back "$(box exec $ID-i9 -- echo back)"
+  check "idle: default" 15m "$(box create $ID-i6 --no-config -i $IMG >/dev/null; box idle $ID-i6)"
+  check "idle: your own default" 2h "$(BOXVM_IDLE_TIMEOUT=2h box create $ID-i7 --no-config -i $IMG >/dev/null; box idle $ID-i7)"
+  check "idle: bad time" "invalid idle timeout" "$(box idle $ID-i6 15)"
+}
 t_claude() { # with a stand-in for Claude Code, which is a large download
   p=$T/$ID-app; mkdir -p "$p/bin" "$p/.git/hooks"; cd "$p" || return; echo k > .env
   printf '#!/bin/sh\necho "$PWD [$*] key=$ANTHROPIC_API_KEY env=[$(cat .env)]"; echo made > new; touch .git/hooks/x\n' > bin/claude; chmod +x bin/claude
@@ -137,8 +159,10 @@ t_web() {
   export BOXVM_TOKEN=0123456789abcdef0123; "$B" serve --listen 127.0.0.1:17777 >/dev/null & srv=$!; sleep 0.5
   a() { curl -s -m40 -H "Authorization: Bearer $BOXVM_TOKEN" -H 'Content-Type: application/json' "$@"; }; u=http://127.0.0.1:17777; n=$ID-web
   check "token required" 401 "$(curl -s -o /dev/null -w '%{http_code}' $u/api/sandboxes)"; check "page" "<title>boxvm" "$(curl -s $u/)"
+  check "connect dialog" 'id="connections"' "$(curl -s $u/)"
   check "create" $n "$(a $u/api/sandboxes -d "{\"name\":\"$n\",\"image\":\"$IMG\",\"allow\":[\"example.com\"]}")"
   check "version" '"version":"' "$(a $u/api/info)"; check "templates" '"name":"claude"' "$(a $u/api/info)"
+  check "idle timeout" '"idle_timeout":"2h"' "$(a $u/api/sandboxes/$n/idle -d '{"timeout":"2h"}' >/dev/null; a $u/api/sandboxes)"
   check "option injection is refused" "invalid sandbox name" "$(a $u/api/sandboxes -d '{"name":"--help"}')"
   check "exec" '"stdout":"hi\n"' "$(a $u/api/sandboxes/$n/exec -d '{"command":["echo","hi"]}')"
   a $u/api/sandboxes/$n/net -d '{"action":"allow","rules":["foo.com:1"]}' >/dev/null; check "edit policy" foo.com:1 "$(a $u/api/sandboxes)"
@@ -158,8 +182,8 @@ P
   a -X DELETE $u/api/sandboxes/$n >/dev/null; refute "delete" $n "$(a $u/api/sandboxes)"; kill $srv
 }
 
-all=(basic files net life mcp web code profile claude); [ $# -gt 0 ] && all=("$@")
+all=(basic files net life mcp web code profile claude idle); [ $# -gt 0 ] && all=("$@")
 for t in "${all[@]}"; do t_$t > "$T/$t.out" 2>&1 & pids+=($!); done
 wait "${pids[@]}"
-for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; done
-! grep -qE '^FAIL|command not found|Traceback' "$T"/*.out
+for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; grep -q "^ok" "$T/$t.out" || { echo "FAIL  $t reported nothing"; silent=1; }; done
+[ -z "$silent" ] && ! grep -qE '^FAIL|command not found|Traceback' "$T"/*.out

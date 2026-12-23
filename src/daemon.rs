@@ -12,13 +12,15 @@ use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use tokio::io::{copy_bidirectional, AsyncReadExt, AsyncWriteExt};
+use std::task::{self, Poll};
+use std::time::{Duration, Instant};
+use tokio::io::{copy_bidirectional, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::{TcpListener, TcpStream, UnixListener, UnixStream};
-use tokio::sync::{mpsc, oneshot, Semaphore};
+use tokio::sync::{mpsc, oneshot, watch, Semaphore};
 use tokio::time::timeout;
 use tokio_vsock::{VsockAddr, VsockListener, VsockStream, VMADDR_CID_HOST};
 
@@ -62,6 +64,76 @@ struct Daemon {
     /// Caps what a guest can make the host hold open.
     slots: Arc<Semaphore>,
     stop: mpsc::Sender<()>,
+    /// When something last happened. Does not advance while the host is suspended.
+    active: Mutex<Instant>,
+    /// Commands that someone waits for, which may be silent for long.
+    commands: AtomicUsize,
+    /// Set to the reason just before it stops by itself.
+    farewell: watch::Sender<Option<String>>,
+}
+
+/// Counts data in either direction as activity.
+struct Watched<'a, S>(S, &'a Daemon);
+
+impl<S: AsyncRead + Unpin> AsyncRead for Watched<'_, S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut task::Context, buf: &mut ReadBuf) -> Poll<std::io::Result<()>> {
+        let r = Pin::new(&mut self.0).poll_read(cx, buf);
+        if r.is_ready() {
+            self.1.touch();
+        }
+        r
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<'_, S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut task::Context, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        self.1.touch();
+        Pin::new(&mut self.0).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut task::Context) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut task::Context) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+/// CPU time of a process and its descendants. Measured here and not in the
+/// guest, which could claim anything.
+fn cpu_time(pid: u32) -> Duration {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    // The name, in parentheses, may contain spaces.
+    let ticks: u64 = stat.rsplit(')').next().unwrap_or("").split_whitespace().skip(11).take(2).filter_map(|n| n.parse::<u64>().ok()).sum();
+    let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap_or_default();
+    let hz = nix::unistd::sysconf(nix::unistd::SysconfVar::CLK_TCK).ok().flatten().unwrap_or(100) as u64;
+    Duration::from_millis(ticks * 1000 / hz) + children.split_whitespace().filter_map(|c| c.parse().ok()).map(cpu_time).sum::<Duration>()
+}
+
+/// An idle guest needs about 1% of a core; more than this is work.
+const BUSY: f64 = 0.05;
+
+/// Stop the sandbox once nothing has happened for the configured time. That is
+/// read again every time, so that a change applies at once.
+async fn stop_when_idle(d: Arc<Daemon>, vm: u32) {
+    let (mut cpu, mut at) = (cpu_time(vm), Instant::now());
+    loop {
+        let limit = Sandbox::load(&d.name).map_or(crate::config::DEFAULT_IDLE_SECS, |s| s.idle());
+        tokio::time::sleep(Duration::from_secs(if limit == 0 { 15 } else { (limit / 4).clamp(1, 15) })).await;
+        let now = cpu_time(vm);
+        if now.saturating_sub(cpu).as_secs_f64() > BUSY * at.elapsed().as_secs_f64() || d.commands.load(Ordering::Relaxed) > 0 {
+            d.touch();
+        }
+        (cpu, at) = (now, Instant::now());
+        // Not the value from before the sleep: it may have been changed since.
+        let limit = Sandbox::load(&d.name).map_or(limit, |s| s.idle());
+        if limit > 0 && d.active.lock().unwrap().elapsed().as_secs() >= limit {
+            let why = format!("{} was stopped after {} without activity; its disk is kept. To change the time: boxvm idle {} TIME", d.name, crate::config::show_idle(limit), d.name);
+            eprintln!("{why}");
+            let _ = d.farewell.send(Some(why));
+            let _ = d.stop.send(()).await;
+            return;
+        }
+    }
 }
 
 pub fn main(name: &str) -> Result<()> {
@@ -180,7 +252,11 @@ async fn serve(name: &str) -> Result<()> {
         net_log: Mutex::new(CappedLog::open(dir.join("net.log"), 8 << 20)?),
         slots: Arc::new(Semaphore::new(2048)),
         stop: stop_tx,
+        active: Mutex::new(Instant::now()),
+        commands: AtomicUsize::new(0),
+        farewell: watch::channel(None).0,
     });
+    tokio::spawn(stop_when_idle(d.clone(), vm.id().context("the VM exited")?));
     tokio::spawn(async move {
         // The guest clock stops while the host is suspended, so keep correcting it.
         let mut tick = tokio::time::interval(Duration::from_secs(20));
@@ -232,7 +308,11 @@ async fn serve(name: &str) -> Result<()> {
             }
             _ = stop_rx.recv() => break true,
             _ = term.recv() => break true,
-            _ = vm.wait() => break false,
+            st = vm.wait() => {
+                let st = st?;
+                anyhow::ensure!(st.success(), "QEMU failed: {st}");
+                break false;
+            }
         }
     };
     let _ = fs::remove_file(&ctl_path);
@@ -264,6 +344,10 @@ fn pick_cid() -> Result<u32> {
 }
 
 impl Daemon {
+    fn touch(&self) {
+        *self.active.lock().unwrap() = Instant::now();
+    }
+
     /// Ask the guest to open a stream back to us.
     async fn open(&self, make: impl FnOnce(u64) -> ToGuest) -> Result<VsockStream> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -299,8 +383,9 @@ async fn publish(d: Arc<Daemon>, l: TcpListener, p: Port) {
         };
         let d = d.clone();
         tokio::spawn(async move {
-            if let Ok(mut g) = d.open(|id| ToGuest::Dial { id, port: p.guest }).await {
-                let _ = copy_bidirectional(&mut c, &mut g).await;
+            d.touch();
+            if let Ok(g) = d.open(|id| ToGuest::Dial { id, port: p.guest }).await {
+                let _ = copy_bidirectional(&mut c, &mut Watched(g, &d)).await;
             }
         });
     }
@@ -309,8 +394,19 @@ async fn publish(d: Arc<Daemon>, l: TcpListener, p: Port) {
 async fn from_cli(d: Arc<Daemon>, mut s: UnixStream) -> Result<()> {
     match proto::recv(&mut s).await {
         Ok(Ctl::Exec { spec }) => {
-            let g = d.open(|id| ToGuest::Exec { id, spec }).await?;
-            session(s, g).await;
+            d.touch();
+            // A terminal can be left open and forgotten, so only its data counts.
+            let command = usize::from(!spec.tty);
+            d.commands.fetch_add(command, Ordering::Relaxed);
+            let r = d.open(|id| ToGuest::Exec { id, spec }).await;
+            if let Ok(g) = r {
+                session(&d, s, g).await;
+                d.commands.fetch_sub(command, Ordering::Relaxed);
+            } else {
+                d.commands.fetch_sub(command, Ordering::Relaxed);
+                r?;
+            }
+            d.touch();
         }
         Ok(Ctl::Stop) => {
             let _ = d.stop.try_send(());
@@ -322,17 +418,22 @@ async fn from_cli(d: Arc<Daemon>, mut s: UnixStream) -> Result<()> {
 
 /// Relay an exec session until the guest is done. A quick command can end before
 /// its input is forwarded; that write fails, but its output must still arrive.
-async fn session(cli: UnixStream, guest: VsockStream) {
+async fn session(d: &Daemon, cli: UnixStream, guest: VsockStream) {
+    let mut farewell = d.farewell.subscribe();
     let (mut cr, mut cw) = cli.into_split();
-    let (mut gr, mut gw) = tokio::io::split(guest);
+    let (mut gr, mut gw) = tokio::io::split(Watched(guest, d));
     let input = async {
         let _ = tokio::io::copy(&mut cr, &mut gw).await;
         let _ = gw.shutdown().await; // tells the guest that the client went away
         std::future::pending::<()>().await
     };
-    tokio::select! {
-        _ = tokio::io::copy(&mut gr, &mut cw) => {}
-        _ = input => {}
+    let reason = tokio::select! {
+        _ = tokio::io::copy(&mut gr, &mut cw) => None,
+        _ = input => None,
+        r = farewell.wait_for(|r| r.is_some()) => r.ok().and_then(|r| r.clone()),
+    };
+    if let Some(r) = reason {
+        let _ = proto::frame::write(&mut cw, proto::frame::ERROR, r.as_bytes()).await;
     }
 }
 

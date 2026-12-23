@@ -84,6 +84,7 @@ pub fn main(ops: Ops, listen: std::net::SocketAddr, until_stdin_closes: bool) ->
             .route("/sandboxes/{name}/start", post(start))
             .route("/sandboxes/{name}/stop", post(stop))
             .route("/sandboxes/{name}/net", post(net))
+            .route("/sandboxes/{name}/idle", post(idle))
             .route("/sandboxes/{name}/net/log", get(net_log))
             .route("/sandboxes/{name}/exec", post(exec))
             .route("/sandboxes/{name}/files", get(read_file).put(write_file))
@@ -254,6 +255,14 @@ struct NetReq {
 }
 async fn net(O(ops): O, Path(n): Path<String>, Json(r): Json<NetReq>) -> R<Value> {
     ops.net(&n, &r.action, &r.rules).await?;
+    Ok(Json(json!({})))
+}
+#[derive(Deserialize)]
+struct IdleReq {
+    timeout: String,
+}
+async fn idle(O(ops): O, Path(n): Path<String>, Json(r): Json<IdleReq>) -> R<Value> {
+    ops.idle(&n, &r.timeout).await?;
     Ok(Json(json!({})))
 }
 async fn net_log(O(ops): O, Path(n): Path<String>) -> R<Vec<Value>> {
