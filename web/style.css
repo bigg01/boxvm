@@ -38,6 +38,27 @@ aside footer a { color: inherit; }
 #list i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--dim); }
 #list i.running { background: var(--accent); border-color: var(--accent); }
 
+#overview { text-align: left; border-color: transparent; background: none; padding: 7px 8px; margin-bottom: -10px; }
+#overview[aria-current=true] { background: var(--panel); border-color: var(--line); }
+#all { padding: 18px; height: 100%; overflow: auto; display: grid; align-content: start; gap: 12px; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 7px 14px 7px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--dim); font-weight: 500; }
+.n { text-align: right; font-variant-numeric: tabular-nums; }
+td button { padding: 3px 9px; }
+#usage { display: grid; gap: 12px; }
+.chart header { display: flex; justify-content: space-between; gap: 8px; }
+.chart b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.chart svg { display: block; width: 100%; margin: 4px 0; overflow: visible; touch-action: pan-y; }
+.chart small { display: block; }
+.chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .area { fill: var(--accent); opacity: .1; }
+.chart .base { stroke: var(--line); }
+.chart .cross { stroke: var(--dim); }
+.chart .dot { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+#disk { color: var(--dim); }
+
 main { min-width: 0; min-height: 0; }
 #empty img { justify-self: center; margin-bottom: 8px; }
 #empty { height: 100%; display: grid; place-content: center; gap: 6px; text-align: center; padding: 24px; }
@@ -54,6 +75,9 @@ main { min-width: 0; min-height: 0; }
 #network { border-left: 1px solid var(--line); padding: 14px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
 .row { display: flex; gap: 6px; align-items: center; }
 label.row { justify-content: space-between; }
+#size { display: grid; gap: 8px; margin-bottom: 8px; }
+#size input { flex: none; width: 110px; }
+#size small:empty { display: none; }
 .row input { flex: 1; min-width: 0; }
 #rules, #log { list-style: none; display: flex; flex-direction: column; }
 #rules li, #log li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }

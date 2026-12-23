@@ -29,6 +29,9 @@ $ ssh-keyscan -t ed25519 203.0.113.7
 gets a key for that user only. The last command prints the machine's host key; compare
 it with the machine before you trust it.
 
+To prepare the machine with a script or by hand instead, see
+[Prepare a remote machine](prepare-machine.md).
+
 Store two secrets in your CI system: the content of `ci-key`, and the line that
 `ssh-keyscan` printed. Then delete `ci-key` from your computer.
 

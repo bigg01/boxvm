@@ -66,7 +66,37 @@ pub struct ExecSpec {
 pub enum Ctl {
     Exec { spec: ExecSpec },
     Stop,
+    /// Answered with one `Stats`.
+    Stats,
 }
+
+/// What a VM uses, measured on the host.
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct Stats {
+    pub uptime_seconds: u64,
+    /// Of all its CPUs together, over the last few seconds.
+    pub cpu_percent: f64,
+    /// What it was started with; its definition may have changed since.
+    pub cpus: u32,
+    pub memory_limit_bytes: u64,
+    pub memory_bytes: u64,
+    /// What the sandbox changed since the image.
+    pub disk_bytes: u64,
+    pub received_bytes: u64,
+    pub sent_bytes: u64,
+    /// Oldest first, one every `SAMPLE_SECS`.
+    pub history: Vec<Sample>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct Sample {
+    pub cpu_percent: f64,
+    pub memory_bytes: u64,
+    /// Received and sent.
+    pub network_bytes_per_second: u64,
+}
+
+pub const SAMPLE_SECS: u64 = 5;
 
 pub async fn send<T: Serialize>(w: &mut (impl AsyncWrite + Unpin), m: &T) -> Result<()> {
     let b = serde_json::to_vec(m)?;

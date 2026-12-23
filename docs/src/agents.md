@@ -24,7 +24,14 @@ $ mkdir -p ~/.config/opencode/plugins
 $ cp plugins/opencode/boxvm.js ~/.config/opencode/plugins/
 ```
 
-Any other MCP client can run `boxvm mcp` as a stdio server.
+**Pi**
+
+```console
+$ pi mcp add boxvm -- boxvm mcp
+```
+
+Any other MCP client can run `boxvm mcp` as a stdio server. To run an agent itself in a
+sandbox, see [Pi, Hermes Agent and OpenMausBot](other-agents.md).
 
 For a complete run, see the [example](example-claude.md). For more
 ideas, see [Skills and example prompts](prompts.md).

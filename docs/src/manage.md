@@ -35,13 +35,34 @@ db                   stopped     4   2048M none     postgres:17
 `NETWORK` is `none` without any allow rule, `limited` with some, and `open` if
 everything public is allowed. `boxvm inspect dev` prints every setting as JSON.
 
+## What they use
+
+```console
+$ boxvm stats
+NAME                    CPU  CPUS          MEMORY    DISK  RECEIVED    SENT UPTIME
+demo                  51.2%     2    316M of 512M    3.5M     21.0M   10.6K 0h03m
+quiet                  0.4%     4    169M of 256M    3.4M        0B      0B 0h03m
+```
+
+| Column | Meaning |
+|---|---|
+| CPU | Of all its CPUs together, in the last five seconds |
+| MEMORY | What the VM takes from your machine. Memory it once used stays taken until it stops |
+| DISK | What it changed since the image |
+| RECEIVED, SENT | Traffic with the outside and through published ports, since the start. Not shared directories or terminals |
+
+All of it is measured on the host, so a sandbox cannot fake it. `--json` also has the last
+ten minutes, one value every five seconds. The [web UI](web.md) draws them. A sandbox that
+an older boxvm started has no numbers until you stop and start it.
+
 ## Change a sandbox
 
 | Setting | How |
 |---|---|
 | Network rules | `boxvm net NAME …`, applies at once |
 | Idle timeout | `boxvm idle NAME TIME`, applies at once |
-| Image, CPUs, memory, disk, shared directories, ports, variables | Fixed. Create a new sandbox |
+| CPUs and memory | `boxvm resize NAME --cpus 4 --memory 8G`, applies when it starts again. `--restart` does that at once and ends its programs |
+| Image, disk, shared directories, ports, variables | Fixed. Create a new sandbox |
 
 To move your work to a new sandbox, [copy it with tar](tasks.md#save-and-restore-files).
 If you keep the settings in a [`boxvm.toml`](config.md#boxvmtoml) and the code in a

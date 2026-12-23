@@ -1,0 +1,6 @@
+# The Pi coding agent: https://pi.dev
+profile = "agent" # node:24, common code hosts, and .env files hidden
+memory = "3G"
+
+[env]
+PI_OFFLINE = "1" # do not contact pi.dev when it starts

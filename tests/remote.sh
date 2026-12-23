@@ -73,6 +73,14 @@ t_add() {
   check "a failure is kept and can be retried" "failed" "$(PATH=$T/bin:$PATH box host add own nobody@mine; box host ls)"
   o=$(PATH=$T/bin:$PATH box host add own ubuntu@mine); check "add a machine, user with sudo" "Ready." "$o"
   check "it runs sandboxes" "works-there" "$(PATH=$T/bin:$PATH box --host own run -i $IMG --disk 2G -m 512M -- echo works-there)"
+  # Prepared by hand, for a user without sudo.
+  ssh_() { PATH=$T/bin:$PATH ssh "$@"; }
+  ssh_ root@mine 'cat > /root/p.sh && sh /root/p.sh worker && ! id -nG worker | grep -w sudo' < assets/prepare-host.sh >/dev/null
+  o=$(PATH=$T/bin:$PATH box host add --prepared hand worker@mine); check "a machine prepared by hand" "Ready." "$o"
+  check "it runs sandboxes too" "by-hand" "$(PATH=$T/bin:$PATH box --host hand run -i $IMG --disk 2G -m 512M -- echo by-hand)"
+  check "resize there" '"cpus": 1' "$(PATH=$T/bin:$PATH; box --host hand create r -i $IMG --disk 2G -m 256M --cpus 2 >/dev/null; box --host hand resize r --cpus 1; box --host hand inspect r; box --host hand rm r)"
+  check "stats there" '"memory_limit_bytes":' "$(PATH=$T/bin:$PATH box --host hand create s -i $IMG --disk 2G -m 256M >/dev/null; PATH=$T/bin:$PATH box --host hand start s; PATH=$T/bin:$PATH box --host hand stats --json)"
+  PATH=$T/bin:$PATH box --host hand rm -f s; PATH=$T/bin:$PATH box host rm hand
   PATH=$T/bin:$PATH box host rm own; check "and is only forgotten" "running" "$(box host ls)"; refute "forgotten" own "$(box host ls)"
 }
 

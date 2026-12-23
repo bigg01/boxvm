@@ -45,6 +45,113 @@ function toast(e) {
 const box = () => boxes.find((b) => b.name === current);
 const size = (m) => (m % 1024 ? `${m} MiB` : `${m / 1024} GiB`);
 
+// ---- Usage ----
+function bytes(n) {
+  let i = 0;
+  while (n >= 1000 && i < 4) { n /= 1024; i++; }
+  return `${i && n < 100 ? n.toFixed(1) : Math.round(n)} ${['B', 'KiB', 'MiB', 'GiB', 'TiB'][i]}`;
+}
+const uptime = (s) => (s < 3600 ? `${Math.floor(s / 60)} min` : s < 86400 ? `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min` : `${Math.floor(s / 86400)} d ${Math.floor(s / 3600) % 24} h`);
+
+const POINTS = 120, EVERY = 5; // as the daemon samples
+function chart(title, format) {
+  const H = 44, svg = (tag, attrs) => {
+    const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    return e;
+  };
+  const value = el('b'), note = el('small'), plot = svg('svg', { height: H, role: 'img' });
+  const area = svg('path', { class: 'area' }), line = svg('path', { class: 'line' }), cross = svg('line', { class: 'cross', y1: 0, y2: H }), dot = svg('circle', { class: 'dot', r: 4 });
+  plot.append(svg('line', { class: 'base', x1: 0, x2: '100%', y1: H - 1, y2: H - 1 }), area, line, cross, dot);
+  $('usage').append(el('div', { className: 'chart' }, el('header', {}, el('span', { textContent: title }), value), plot, note));
+  let data = [], top = 1, now = '', pointer = null;
+  const draw = () => {
+    const w = plot.clientWidth - 6, x = (i) => w - ((data.length - 1 - i) * w) / (POINTS - 1), y = (v) => H - 1 - (Math.min(v, top) / top) * (H - 7);
+    const path = data.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join('');
+    line.setAttribute('d', path);
+    area.setAttribute('d', data.length > 1 ? `${path}L${x(data.length - 1)} ${H - 1}L${x(0)} ${H - 1}Z` : '');
+    const last = data.length - 1, at = pointer === null ? last : Math.max(0, Math.min(last, Math.round(last - ((w - pointer) * (POINTS - 1)) / w)));
+    cross.style.display = pointer === null || last < 0 ? 'none' : '';
+    dot.style.display = last < 0 ? 'none' : '';
+    if (last >= 0) {
+      for (const k of ['x1', 'x2']) cross.setAttribute(k, x(at));
+      dot.setAttribute('cx', x(at));
+      dot.setAttribute('cy', y(data[at]));
+    }
+    const ago = (last - at) * EVERY;
+    value.textContent = last < 0 ? '…' : pointer === null ? now : `${format(data[at])}, ${ago ? (ago < 60 ? `${ago} s ago` : `${Math.floor(ago / 60)} min ${ago % 60} s ago`) : 'now'}`;
+    plot.setAttribute('aria-label', `${title}: ${now}`);
+  };
+  plot.onpointermove = (e) => { pointer = e.clientX - plot.getBoundingClientRect().left; draw(); };
+  plot.onpointerleave = () => { pointer = null; draw(); };
+  return (d, max, text) => { [data, top, note.textContent] = [d, max, text]; now = d.length ? format(d.at(-1)) : ''; draw(); };
+}
+const charts = {
+  cpu: chart('CPU', (v) => `${v}%`),
+  memory: chart('Memory', bytes),
+  network: chart('Network', (v) => `${bytes(v)}/s`),
+};
+let started = {}; // the size that a running sandbox was started with
+const disk = el('p', { id: 'disk' });
+$('usage').append(disk);
+
+async function loadUsage() {
+  const name = current, at = place, b = box();
+  if (!b) {
+    if (!boxes.length) return;
+    const all = new Map((await api('/stats')).map((s) => [s.name, s]));
+    if (current || at !== place) return;
+    const on = [...all.values()], sum = (k) => on.reduce((n, s) => n + s[k], 0);
+    $('totals').textContent = on.length ? `${on.length} of ${boxes.length} running · ${bytes(sum('memory_bytes'))} memory · ${bytes(sum('disk_bytes'))} disk` : `None of ${boxes.length} running`;
+    const focused = document.activeElement?.dataset?.box;
+    $('usage-rows').replaceChildren(...boxes.map((b) => {
+      const s = all.get(b.name), n = (textContent) => el('td', { className: 'n', textContent });
+      const link = el('button', { textContent: b.name, onclick: () => select(b.name) });
+      link.dataset.box = b.name;
+      return el('tr', {}, el('td', {}, link), el('td', { textContent: b.status }),
+        ...(s ? [`${s.cpu_percent}% of ${s.cpus}`, `${bytes(s.memory_bytes)} of ${bytes(s.memory_limit_bytes)}`, bytes(s.disk_bytes), bytes(s.received_bytes), bytes(s.sent_bytes), uptime(s.uptime_seconds)] : ['', '', '', '', '', '']).map(n));
+    }));
+    if (focused) $('usage-rows').querySelector(`[data-box="${focused}"]`)?.focus();
+    return;
+  }
+  if (b.status !== 'running' || busy.has(name)) return;
+  let s;
+  try { s = await api(`/sandboxes/${name}/stats`); } catch (e) {
+    if (name === current && at === place) $('usage').hidden = true; // for example started by an older version
+    return;
+  }
+  if (name !== current || at !== place) return;
+  $('usage').hidden = false; // first, because the charts measure themselves
+  const h = (k) => s.history.map((x) => x[k]);
+  started = { name, cpus: s.cpus, memory: s.memory_limit_bytes };
+  showSize();
+  const traffic = h('network_bytes_per_second'), peak = Math.max(0, ...traffic);
+  charts.cpu(h('cpu_percent'), 100, `100% is all ${s.cpus} CPU${s.cpus > 1 ? 's' : ''}`);
+  charts.memory(h('memory_bytes'), s.memory_limit_bytes, `Limit ${bytes(s.memory_limit_bytes)}. Memory the sandbox once used stays taken until it stops.`);
+  charts.network(traffic, Math.max(peak, 10240), `Peak ${bytes(peak)}/s. Since the start: ${bytes(s.received_bytes)} received, ${bytes(s.sent_bytes)} sent`);
+  disk.textContent = `Disk: ${bytes(s.disk_bytes)} changed since the image · Up ${uptime(s.uptime_seconds)}`;
+}
+
+const short = (mib) => (mib % 1024 ? `${mib}M` : `${mib / 1024}G`);
+// Fields that somebody changed keep their text until it is saved or another sandbox is chosen.
+function showSize() {
+  const b = box(), f = $('size');
+  if (!b) return;
+  const now = { cpus: String(b.cpus), memory: short(b.memory_mib) };
+  for (const k of ['cpus', 'memory']) {
+    const i = f.elements[k];
+    if (f.dataset.name !== b.name || i.value === i.dataset.saved) i.value = now[k];
+    i.dataset.saved = now[k];
+  }
+  f.dataset.name = b.name;
+  const working = busy.has(b.name), on = b.status === 'running';
+  const waits = on && started.name === b.name && (started.cpus !== b.cpus || started.memory !== b.memory_mib * 1048576);
+  $('size-save').disabled = working || !['cpus', 'memory'].some((k) => f.elements[k].value.trim() !== now[k]);
+  $('size-restart').hidden = !waits;
+  $('size-restart').disabled = working;
+  $('size-note').textContent = waits ? `Still running with ${started.cpus} CPU and ${bytes(started.memory)}. A restart applies the new size and ends its programs.` : on ? 'A new size applies when the sandbox starts again.' : '';
+}
+
 async function refresh() {
   const at = place, list = await api('/sandboxes');
   if (at !== place) return;
@@ -61,7 +168,11 @@ function render() {
     return e;
   }));
   const b = box();
-  $('empty').hidden = !!b;
+  $('empty').hidden = !!b || boxes.length > 0;
+  $('all').hidden = !!b || !boxes.length;
+  $('overview').hidden = !boxes.length;
+  $('overview').setAttribute('aria-current', String(!b));
+  if (b?.status !== 'running') $('usage').hidden = true;
   $('detail').hidden = !b;
   if (!b) return;
   $('name').textContent = b.name;
@@ -76,6 +187,7 @@ function render() {
     $('idle').replaceChildren(...[...new Set([b.idle_timeout, '15m', '1h', '4h', '1d', 'never'])].map((t) => el('option', { textContent: t })));
     $('idle').value = b.idle_timeout;
   }
+  showSize();
   const rule = (action) => (r) => el('li', {},
     el('span', { className: 'verdict ' + action, textContent: action === 'allow' ? 'Allow' : 'Deny' }), el('code', { textContent: r }),
     el('button', { textContent: 'Remove', onclick: () => net('remove', [r]) }));
@@ -97,8 +209,10 @@ function select(name) {
   closeTerminal();
   current = name;
   $('log').replaceChildren();
+  $('usage').hidden = true;
   render();
   loadLog();
+  loadUsage().catch(toast);
 }
 
 function closeTerminal() {
@@ -176,6 +290,7 @@ async function act(name, fn) {
   await refresh().catch(toast);
 }
 
+$('overview').onclick = () => select(null);
 $('toggle').onclick = () => {
   const b = box();
   act(b.name, () => api(`/sandboxes/${b.name}/${b.status === 'running' ? 'stop' : 'start'}`, 'POST'));
@@ -248,6 +363,16 @@ $('idle').onchange = (e) => {
   const timeout = e.target.value;
   e.target.blur();
   act(current, () => api(`/sandboxes/${current}/idle`, 'POST', { timeout }));
+};
+$('size').oninput = showSize;
+$('size').onsubmit = (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  act(current, () => api(`/sandboxes/${current}/resize`, 'POST', { cpus: +f.cpus.value, memory: f.memory.value.trim() }));
+};
+$('size-restart').onclick = () => {
+  const b = box();
+  act(current, () => api(`/sandboxes/${current}/resize`, 'POST', { cpus: b.cpus, restart: true }));
 };
 $('default').onchange = (e) => net('default', [e.target.value]);
 $('add-rule').onsubmit = async (e) => {
@@ -388,4 +513,4 @@ async function boot() {
   }
 }
 boot();
-setInterval(() => { if (!document.hidden && !$('login').open && info.backend) refresh().then(loadLog).catch(() => {}); }, 3000);
+setInterval(() => { if (!document.hidden && !$('login').open && info.backend) refresh().then(() => Promise.all([loadLog(), loadUsage()])).catch(() => {}); }, 3000);

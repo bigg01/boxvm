@@ -1,0 +1,12 @@
+# Hermes Agent: https://github.com/NousResearch/hermes-agent
+image = "docker.io/nousresearch/hermes-agent:latest" # about 4 GB
+memory = "4G"
+disk = "30G"
+idle_timeout = "never" # it waits for messages and runs scheduled jobs
+
+[env]
+HERMES_HOME = "/opt/data"
+
+[network]
+# The model provider, then what you use: "api.telegram.org", "discord.com" and "*.discord.gg", ...
+allow = ["@anthropic"]

@@ -1,0 +1,8 @@
+# OpenMausBot: https://github.com/milind-soni/OpenMausBot
+image = "docker.io/library/node:24"
+memory = "4G"
+idle_timeout = "never" # its bots work while you are away
+ports = ["127.0.0.1:8799:8799"] # its page. Who can open it counts as the owner
+
+[network]
+allow = ["@anthropic", "@npm"]

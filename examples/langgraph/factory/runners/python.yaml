@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../../open-factory-spec/runner.schema.json
+description: Python with git and pytest, in a boxvm microVM.
+platform:
+  os: linux
+  arch: x86_64
+  linux:
+    dockerImage: docker.io/library/python:3.13
+instanceShape:
+  vcpus: 2
+  memoryGb: 1
+setupCommands:
+  - pip install -q --root-user-action=ignore pytest
+x-boxvm:
+  setupHosts: ["@pypi"] # reachable only while setupCommands run

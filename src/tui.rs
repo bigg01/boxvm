@@ -35,6 +35,7 @@ enum Ask {
     Allow,
     Deny,
     Idle,
+    Size,
     Delete,
     AddMachine,
     DeleteMachine,
@@ -95,6 +96,13 @@ struct App {
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
+}
+
+fn size(b: &Value) -> String {
+    match b["memory_mib"].as_u64().unwrap_or(0) {
+        m if m > 0 && m % 1024 == 0 => format!("{}G", m / 1024),
+        m => format!("{m}M"),
+    }
 }
 
 /// Names in the log come from the guest: never print control characters.
@@ -263,6 +271,11 @@ impl App {
                 return Do::Background(format!("{verb} {n}"), vec![verb.into(), n]);
             }
             KeyCode::Char('i') => self.ask = Some((Ask::Idle, String::new())),
+            // Starts with the present size, to change one of the two.
+            KeyCode::Char('c') => {
+                let text = self.current().map(|b| format!("{} {}", b["cpus"], size(b))).unwrap_or_default();
+                self.ask = Some((Ask::Size, text));
+            }
             KeyCode::Char('D') => self.ask = Some((Ask::Delete, String::new())),
             // On a connection, take its host as a starting point.
             KeyCode::Char(c @ ('a' | 'd')) => {
@@ -341,6 +354,17 @@ impl App {
             Ask::Allow => self.net("allow", text),
             Ask::Deny => self.net("deny", text),
             Ask::Idle => Do::Background(format!("idle timeout {text} for {}", self.selected), ["idle", "--", &self.selected, text].map(String::from).to_vec()),
+            Ask::Size => {
+                let n = &self.selected;
+                let (restart, rest): (Vec<&String>, Vec<&String>) = words.iter().partition(|w| *w == "restart");
+                let [cpus, memory] = rest[..] else {
+                    self.status = Some(("give the CPUs and the memory, such as: 4 8G".into(), true));
+                    return Do::Nothing;
+                };
+                let mut a = vec!["resize".to_string(), format!("--cpus={cpus}"), format!("--memory={memory}")];
+                a.extend((!restart.is_empty()).then(|| "--restart".to_string()));
+                Do::Background(format!("change {n} to {cpus} CPUs and {memory}"), [a, vec!["--".into(), n.clone()]].concat())
+            }
             // In the foreground: it asks before it costs money, and shows its progress.
             Ask::AddMachine => {
                 let mut a = vec!["host".to_string()];
@@ -376,7 +400,7 @@ impl App {
             }
         };
         let keys = match self.focus {
-            Focus::Sandboxes => " enter shell   e editor   s start/stop   n new   D delete   m machines   tab next pane   ? help   q quit",
+            Focus::Sandboxes => " enter shell   e editor   s start/stop   n new   c size   D delete   m machines   tab next   ? help   q quit",
             Focus::Rules => " a allow   d deny   x remove rule   tab next pane   ? help   q quit",
             Focus::Connections => " a allow this   d deny this   tab next pane   ? help   q quit",
         };
@@ -388,7 +412,7 @@ impl App {
             self.draw_ask(f, ask, text);
         }
         if self.help {
-            let rows = ["enter   open a shell (starts the sandbox)", "e       open in VS Code or VSCodium", "s       start or stop", "i       change after how long without activity it stops", "n       create a sandbox",
+            let rows = ["enter   open a shell (starts the sandbox)", "e       open in VS Code or VSCodium", "s       start or stop", "c       change CPUs and memory", "i       change after how long without activity it stops", "n       create a sandbox",
                 "D       delete the sandbox and its disk", "a / d   allow or deny a host; on a connection, that one", "x       remove the selected rule", "m       remote machines: use, create, start, stop, delete",
                 "tab     next pane        up/down, j/k   move", "q       quit; sandboxes keep running"];
             popup(f, " Keys ", rows.iter().map(|r| Line::from(*r)).collect());
@@ -420,7 +444,7 @@ impl App {
     fn draw_details(&self, f: &mut Frame, area: Rect, b: &Value) {
         let mounts: Vec<_> = b["mounts"].as_array().into_iter().flatten().collect();
         let ports: Vec<String> = b["ports"].as_array().into_iter().flatten().map(|p| format!("{} → {}", p["host"], p["guest"])).collect();
-        let mut info = vec![Line::from(format!(" {}, {} CPUs, {} MiB memory, idle timeout {}", s(b, "status"), b["cpus"], b["memory_mib"], s(b, "idle_timeout"))), Line::from(format!(" {}", clean(s(b, "image"))))];
+        let mut info = vec![Line::from(format!(" {}, {} CPUs, {} memory, idle timeout {}", s(b, "status"), b["cpus"], size(b), s(b, "idle_timeout"))), Line::from(format!(" {}", clean(s(b, "image"))))];
         if !ports.is_empty() {
             info.push(Line::from(format!(" ports {}", ports.join(", "))));
         }
@@ -463,7 +487,7 @@ impl App {
             Ask::Create => {
                 let (name, about) = match self.chosen() {
                     Some(t) => (t.name.as_str(), vec![clean(&t.description), format!("image {}", clean(&t.image)), format!("network {}", if t.allow.is_empty() { "none".into() } else { clean(&t.allow.join(" ")) })]),
-                    None => ("none", vec!["for example: dev -i python:3.13 -a @pypi -v ~/code/app:/work".into()]),
+                    None => ("none", vec!["for example: dev -i python:3.13 --cpus 4 -m 4G -a @pypi".into()]),
                 };
                 let mut lines = vec![Line::from(vec![Span::raw("template "), Span::raw(format!("‹ {name} ›")).fg(ACCENT)])];
                 lines.extend(about.into_iter().map(|l| Line::from(l).dark_gray()));
@@ -488,6 +512,11 @@ impl App {
                 popup(f, " Add a machine: name and options ", lines)
             }
             Ask::Idle => popup(f, " Stop after this long without activity ", vec![input, Line::default(), hint("such as 30m or 2h, or never"), hint("enter apply   esc cancel")]),
+            Ask::Size => {
+                let on = self.current().is_some_and(|b| s(b, "status") == "running");
+                let about = if on { "It is running, and changes when it starts again. Add the word restart to do that now; it ends its programs." } else { "Applies when it starts." };
+                popup(f, " CPUs and memory ", vec![input, Line::default(), hint("such as 4 8G"), hint(about), hint("enter apply   esc cancel")])
+            }
             Ask::DeleteMachine => {
                 let m = self.machine().cloned().unwrap_or_default();
                 let what = if m["provider"].is_string() { "Delete it at the provider, with all its sandboxes?" } else { "Forget it? The machine and its sandboxes stay." };
@@ -662,6 +691,11 @@ mod tests {
         assert_eq!(press(&mut a, "s"), Do::Background("stop two".into(), vec!["stop".into(), "two".into()]));
         let allow = press(&mut a, "\t\ta\n");
         assert_eq!(allow, Do::Background("allow a.com:443 on two".into(), ["net", "two", "allow", "--", "a.com:443"].map(String::from).to_vec()));
+        press(&mut a, "c");
+        assert_eq!(a.ask, Some((Ask::Size, "2 512M".into())));
+        assert!(matches!(press(&mut a, " restart\n"), Do::Background(_, v) if v == ["resize", "--cpus=2", "--memory=512M", "--restart", "--", "two"]));
+        press(&mut a, "c 1");
+        assert!(press(&mut a, "\n") == Do::Nothing && a.status.as_ref().unwrap().1);
         assert_eq!(press(&mut a, "Dn"), Do::Nothing);
         assert_eq!(press(&mut a, "Dy"), Do::Background("delete two".into(), ["rm", "-f", "two"].map(String::from).to_vec()));
         assert_eq!(press(&mut a, "\tn"), Do::Nothing);

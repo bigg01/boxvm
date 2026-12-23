@@ -20,10 +20,12 @@
 - [Claude Code, Codex and OpenCode](agents.md)
   - [Example: Claude Code writes and runs a program](example-claude.md)
   - [Skills and example prompts](prompts.md)
+- [Pi, Hermes Agent and OpenMausBot](other-agents.md)
 - [Python and TypeScript SDK](sdk.md)
 - [Examples](examples.md)
 - [CI/CD](ci.md)
 - [Remote machines and clouds](remote.md)
+  - [Prepare a remote machine](prepare-machine.md)
 - [Kubernetes](kubernetes.md)
 
 # Reference

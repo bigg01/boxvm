@@ -91,6 +91,13 @@ impl Place {
             Place::Host(h) => h.exec_wait(tty, args),
         }
     }
+    /// What boxvm prints there.
+    pub fn output(&self, name: &str, args: &[String]) -> Result<String> {
+        match self {
+            Place::K8s(k) => k.output(name, args),
+            Place::Host(h) => h.output(&args.iter().map(String::as_str).collect::<Vec<_>>(), b""),
+        }
+    }
     pub fn edit(&self, name: &str, args: &[String], change: impl FnOnce(&mut Sandbox) -> Result<()>) -> Result<()> {
         match self {
             Place::K8s(k) => k.edit(name, args, change),

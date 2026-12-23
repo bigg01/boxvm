@@ -10,6 +10,15 @@ boxvm web UI: http://127.0.0.1:7777/#token=…
 Open the printed link. You can create sandboxes, use a terminal, edit network
 rules and watch connections. A connection that no rule allows has an **Allow** button.
 
+**Overview** compares what all sandboxes use. A running sandbox shows its CPU, memory and
+network of the last ten minutes; point at a graph to read a value. See
+[what they mean](manage.md#what-they-use).
+
+![CPU, memory and network of a sandbox](images/web-ui-usage.png)
+
+**Settings** changes the CPUs and memory of a sandbox. It gets them when it starts again;
+**Restart now** does that at once.
+
 **Connect** shows how to reach a sandbox from outside the browser, each with a **Copy**
 button: a shell, one command, VS Code, SSH, the Python and TypeScript SDKs, and a
 description of the sandbox to paste into a ticket or a prompt.
@@ -47,9 +56,10 @@ Send the token as `Authorization: Bearer TOKEN`.
 | `GET /api/sandboxes/NAME/files?path=/a/b` | Returns the file, up to 64 MiB |
 | `PUT /api/sandboxes/NAME/files?path=/a/b` | The file's content |
 | `POST /api/sandboxes/NAME/net` | `{"action": "allow", "rules": ["example.com:443"]}` |
+| `POST /api/sandboxes/NAME/resize` | `{"cpus": 4, "memory": "8G", "restart": true}`; without `restart` it applies at the next start |
 | `POST /api/sandboxes/NAME/idle` | `{"timeout": "2h"}`, or `"never"` |
 | `GET /api/sandboxes/NAME/net/log` | |
-
+| `GET /api/stats`, `GET /api/sandboxes/NAME/stats` | The numbers of `boxvm stats --json` |
 | `GET /api/hosts`, `GET /api/providers` | |
 | `POST /api/hosts` | `{"name": "big", "address": "root@203.0.113.7"}` or `{"name": "b1", "provider": "gcp", "options": {}}`; answers before the machine is ready |
 | `POST /api/hosts/NAME/start`, `…/stop`, `…/setup` | |

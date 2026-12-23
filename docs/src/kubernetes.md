@@ -32,23 +32,23 @@ selector or a cluster that has only such nodes; boxvm does not choose nodes yet.
 
 ## Set up
 
-1. Use the released image, `ghcr.io/bigg01/boxvm:0.4.0`, as `IMAGE` below. Or build
+1. Use the released image, `ghcr.io/bigg01/boxvm:0.5.0`, as `IMAGE` below. Or build
    your own and push it to a registry your cluster can pull from:
 
    ```console
-   $ make push IMAGE=registry.example.com/boxvm:0.4.0
+   $ make push IMAGE=registry.example.com/boxvm:0.5.0
    ```
 
 2. Create the namespace, a token and the web UI in the current kubectl context:
 
    ```console
-   $ make deploy IMAGE=registry.example.com/boxvm:0.4.0
+   $ make deploy IMAGE=registry.example.com/boxvm:0.5.0
    ```
 
 3. Run a sandbox:
 
    ```console
-   $ export BOXVM_K8S=true BOXVM_RUNNER_IMAGE=registry.example.com/boxvm:0.4.0
+   $ export BOXVM_K8S=true BOXVM_RUNNER_IMAGE=registry.example.com/boxvm:0.5.0
    $ boxvm run -i python:3.13 -- python3 --version
    ```
 

@@ -85,6 +85,9 @@ pub fn main(ops: Ops, listen: std::net::SocketAddr, until_stdin_closes: bool) ->
             .route("/sandboxes/{name}/stop", post(stop))
             .route("/sandboxes/{name}/net", post(net))
             .route("/sandboxes/{name}/idle", post(idle))
+            .route("/sandboxes/{name}/resize", post(resize))
+            .route("/sandboxes/{name}/stats", get(stats))
+            .route("/stats", get(all_stats))
             .route("/sandboxes/{name}/net/log", get(net_log))
             .route("/sandboxes/{name}/exec", post(exec))
             .route("/sandboxes/{name}/files", get(read_file).put(write_file))
@@ -264,6 +267,23 @@ struct IdleReq {
 async fn idle(O(ops): O, Path(n): Path<String>, Json(r): Json<IdleReq>) -> R<Value> {
     ops.idle(&n, &r.timeout).await?;
     Ok(Json(json!({})))
+}
+#[derive(Deserialize)]
+struct ResizeReq {
+    cpus: Option<u32>,
+    memory: Option<String>,
+    #[serde(default)]
+    restart: bool,
+}
+async fn resize(O(ops): O, Path(n): Path<String>, Json(r): Json<ResizeReq>) -> R<Value> {
+    ops.resize(&n, r.cpus, r.memory.as_deref(), r.restart).await?;
+    Ok(Json(json!({})))
+}
+async fn stats(O(ops): O, Path(n): Path<String>) -> R<Value> {
+    Ok(Json(ops.stats(Some(&n)).await?[0].take()))
+}
+async fn all_stats(O(ops): O) -> R<Value> {
+    Ok(Json(ops.stats(None).await?))
 }
 async fn net_log(O(ops): O, Path(n): Path<String>) -> R<Vec<Value>> {
     Ok(Json(ops.net_log(&n).await?))
