@@ -111,6 +111,7 @@ jobs:
           "$BIN" setup
           podman pull -q docker.io/library/alpine:3.22 docker.io/library/buildpack-deps:trixie-scm
       - run: tests/e2e.sh
+      - run: tests/remote.sh providers
       - run: make -j2 --output-sync=target test-sdk-python test-sdk-typescript
 
   image:
@@ -121,3 +122,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: make image
+      - run: make image-agent

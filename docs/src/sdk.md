@@ -8,7 +8,7 @@ in the same version as `boxvm`.
 ## Python
 
 ```console
-$ pip install https://github.com/bigg01/boxvm/releases/download/v0.1.0/boxvm-0.1.0-py3-none-any.whl
+$ pip install https://github.com/bigg01/boxvm/releases/download/v0.2.0/boxvm-0.2.0-py3-none-any.whl
 ```
 
 ```python
@@ -28,7 +28,7 @@ One `Boxvm` object can be used from many threads.
 ## TypeScript
 
 ```console
-$ npm install https://github.com/bigg01/boxvm/releases/download/v0.1.0/boxvm-0.1.0.tgz
+$ npm install https://github.com/bigg01/boxvm/releases/download/v0.2.0/boxvm-0.2.0.tgz
 ```
 
 ```ts
@@ -100,3 +100,6 @@ or file tools, turn those off, as the [examples](examples.md) do.
 To use a running server, such as the [web UI on Kubernetes](kubernetes.md), set
 `BOXVM_URL` and `BOXVM_TOKEN`, or pass `url` and `token`. To have the private
 server use your current cluster, set `BOXVM_K8S=true`.
+
+For a [remote machine](remote.md), pass its name as `host`: `Boxvm(host="big")` or
+`Boxvm.connect({ host: "big" })`.

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Starts Claude Code, after installing it from claude.ai if needed.
+real=$HOME/.local/bin/claude
+if [ ! -x "$real" ]; then
+  echo "Installing Claude Code from claude.ai. This happens once per sandbox." >&2
+  script=$(curl -fsSL https://claude.ai/install.sh) || { echo "Cannot reach claude.ai. Does the sandbox allow @anthropic?" >&2; exit 1; }
+  bash -c "$script" </dev/null >&2 || exit 1
+fi
+exec "$real" "$@"

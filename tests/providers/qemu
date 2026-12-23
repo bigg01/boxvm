@@ -1,0 +1,28 @@
+#!/bin/sh
+# title: Local test machine
+# needs: qemu-system-x86_64 qemu-img xorriso
+# env: TEST_DIR TEST_IMAGE
+# note: A nested virtual machine for tests/remote.sh. Also a small example of a provider.
+# option: port=22122 | Local port for SSH
+# option: memory=3G | Memory
+set -eu
+d=$TEST_DIR/machine
+boot() {
+  qemu-system-x86_64 -name "boxvm-test" -machine q35,accel=kvm -cpu host -smp 4 -m "$OPT_memory" -display none -daemonize -pidfile "$d/pid" -serial "file:$d/console" \
+    -drive "if=virtio,file=$d/disk.qcow2,cache=unsafe" -drive "if=virtio,format=raw,file=$d/seed.iso" -nic "user,model=virtio,hostfwd=tcp:127.0.0.1:$OPT_port-:22" >&2
+}
+alive() { [ -e "$d/pid" ] && kill -0 "$(cat "$d/pid")" 2>/dev/null; }
+off() { if alive; then p=$(cat "$d/pid"); kill "$p"; while kill -0 "$p" 2>/dev/null; do sleep .1; done; fi; }
+case $1 in
+create)
+  mkdir -p "$d/seed"
+  cp "$BOXVM_USER_DATA" "$d/seed/user-data"; echo "instance-id: $BOXVM_NAME" > "$d/seed/meta-data"
+  xorriso -as mkisofs -quiet -V cidata -J -r -o "$d/seed.iso" "$d/seed" >&2
+  qemu-img create -q -f qcow2 -F qcow2 -b "$TEST_IMAGE" "$d/disk.qcow2" 30G
+  boot
+  echo "{\"id\": \"test\", \"address\": \"127.0.0.1\", \"port\": $OPT_port, \"host_key\": true}" ;;
+start) alive || boot; echo '{}' ;;
+stop) off ;;
+status) if alive; then echo running; else echo stopped; fi ;;
+delete) off; rm -r "$d" ;;
+esac

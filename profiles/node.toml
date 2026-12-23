@@ -1,0 +1,8 @@
+# Node.js: install from npm, use GitHub
+image = "docker.io/library/node:24"
+
+hide = [".env", ".env.local", ".env.production", ".npmrc", ".pypirc", ".netrc"]
+protect = [".git/hooks", ".git/config", ".envrc", ".vscode", ".idea", ".devcontainer", ".claude", ".mcp.json", "boxvm.toml"]
+
+[network]
+allow = ["@npm", "@github"]

@@ -1,7 +1,7 @@
 //! Sandbox operations for programs: used by the web UI and the MCP server.
 //! Everything goes through the CLI, so local and Kubernetes behave the same.
 
-use crate::k8s::Cluster;
+use crate::place::Place;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,13 +12,14 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 #[derive(Clone)]
 pub struct Ops {
-    pub cluster: Option<Cluster>,
+    pub cluster: Option<Place>,
 }
 
 #[derive(Deserialize, Default, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct CreateReq {
     pub name: String,
+    pub profile: Option<String>,
     pub image: Option<String>,
     pub cpus: Option<u32>,
     pub memory: Option<String>,
@@ -79,6 +80,7 @@ async fn read_capped(mut r: impl AsyncRead + Unpin, cap: usize) -> (Vec<u8>, boo
 impl Ops {
     pub fn command(&self, args: &[String]) -> Result<std::process::Command> {
         let mut c = std::process::Command::new(std::env::current_exe()?);
+        c.env_remove("BOXVM_K8S").env_remove("BOXVM_HOST"); // the options below say where
         if let Some(k) = &self.cluster {
             c.args(k.cli_args());
         }
@@ -144,7 +146,7 @@ impl Ops {
         // `--flag=value` throughout, so that no value can turn into an option.
         let mut a = vec!["create".into(), r.name.clone(), "--no-config".into()];
         let mut opt = |k: &str, v: &str| a.push(format!("--{k}={v}"));
-        for (k, v) in [("image", &r.image), ("memory", &r.memory), ("disk", &r.disk), ("user", &r.user), ("workdir", &r.workdir), ("net", &r.net)] {
+        for (k, v) in [("profile", &r.profile), ("image", &r.image), ("memory", &r.memory), ("disk", &r.disk), ("user", &r.user), ("workdir", &r.workdir), ("net", &r.net)] {
             if let Some(v) = v.as_deref().filter(|v| !v.is_empty()) {
                 opt(k, v);
             }

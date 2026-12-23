@@ -39,5 +39,8 @@ allow = ["@npm", "@github", "host.internal:5432"]
 deny = []
 ```
 
+Two more keys: `profile` starts from a [permission profile](profiles.md), and
+`read_only = true` makes all shared directories read-only.
+
 Paths are relative to the file. Read the file before you use a project from
 someone else, because it decides what gets shared. `--no-config` ignores it.

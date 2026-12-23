@@ -1,0 +1,77 @@
+{{- $image := printf "%s:%s" .Values.image.repository (.Values.image.tag | default .Chart.AppVersion) }}
+{{- $secret := ternary "boxvm-web-token" .Values.token.existingSecret (ne .Values.token.value "") }}
+{{- if .Values.token.value }}
+apiVersion: v1
+kind: Secret
+metadata: { name: {{ $secret }}, namespace: {{ .Release.Namespace }} }
+stringData: { token: {{ .Values.token.value | quote }} }
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: boxvm-web, namespace: {{ .Release.Namespace }}, labels: { app: boxvm-web } }
+spec:
+  selector: { matchLabels: { app: boxvm-web } }
+  template:
+    metadata:
+      labels: { app: boxvm-web }
+      {{- if .Values.token.value }}
+      annotations: { checksum/token: {{ .Values.token.value | sha256sum }} }
+      {{- end }}
+    spec:
+      serviceAccountName: boxvm-web
+      securityContext: { runAsUser: 1000, runAsGroup: 1000, runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: web
+          image: {{ $image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [boxvm, serve, --listen=0.0.0.0:7777]
+          env:
+            - { name: BOXVM_K8S, value: "true" }
+            - { name: BOXVM_NAMESPACE, value: {{ .Release.Namespace | quote }} }
+            - { name: BOXVM_RUNNER_IMAGE, value: {{ $image | quote }} }
+            {{- with .Values.storageClass }}
+            - { name: BOXVM_STORAGE_CLASS, value: {{ . | quote }} }
+            {{- end }}
+            - { name: BOXVM_TOKEN, valueFrom: { secretKeyRef: { name: {{ $secret }}, key: token } } }
+            - { name: HOME, value: /tmp }
+          ports: [{ containerPort: 7777 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 7777 } }
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: boxvm-web, namespace: {{ .Release.Namespace }} }
+spec:
+  type: {{ .Values.service.type }}
+  selector: { app: boxvm-web }
+  ports: [{ port: {{ .Values.service.port }}, targetPort: 7777 }]
+{{- if .Values.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: boxvm-web
+  namespace: {{ .Release.Namespace }}
+  {{- with .Values.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls: [{ hosts: [{{ .Values.ingress.host | quote }}], secretName: {{ required "set ingress.tlsSecret: the token must not travel unencrypted" .Values.ingress.tlsSecret | quote }} }]
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths: [{ path: /, pathType: Prefix, backend: { service: { name: boxvm-web, port: { number: {{ .Values.service.port }} } } } }]
+{{- end }}

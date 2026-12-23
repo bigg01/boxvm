@@ -1,0 +1,8 @@
+# Go: the module proxy and GitHub
+image = "docker.io/library/golang:1"
+
+hide = [".env", ".env.local", ".env.production", ".npmrc", ".pypirc", ".netrc"]
+protect = [".git/hooks", ".git/config", ".envrc", ".vscode", ".idea", ".devcontainer", ".claude", ".mcp.json", "boxvm.toml"]
+
+[network]
+allow = ["@go", "@github"]

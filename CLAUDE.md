@@ -10,12 +10,13 @@ boxvm runs disposable Linux microVMs (QEMU/KVM) from container images, with netw
 
 ```sh
 make build                          # static musl release binary; tests/*.sh use this one, not a debug build
-make check                          # lint, unit, e2e and docs in parallel
+make check                          # lint, unit, e2e, cloud plugins and docs in parallel
 make lint                           # clippy, warnings are errors
 cargo test policy::                 # one module's unit tests, or give a test name
-cargo build --release && tests/e2e.sh net mcp    # only some scenarios: basic files net life mcp web
+cargo build --release && tests/e2e.sh net mcp    # only some scenarios: basic files net life mcp web code profile
 make test-sdk PYTHON=/path/to/venv/bin/python    # both SDKs against real VMs
 make test-examples                  # or: tests/examples.sh go java
+make test-remote                    # remote machines, in a nested VM; tests/remote.sh providers needs no VM
 make test-k8s                       # installs into the CURRENT kubectl context; use a test cluster
 ```
 
@@ -23,7 +24,7 @@ make test-k8s                       # installs into the CURRENT kubectl context;
 - e2e needs KVM, `/dev/vhost-vsock`, podman and internet access. Scenarios run in parallel and must stay independent.
 - One Python SDK test: `cd sdk/python && python -m unittest tests.test_sdk.SdkTest.test_run`. One TypeScript test: `cd sdk/typescript && npx tsc && node --test --test-name-pattern=timeout "test/*.test.js"`. Both use the `boxvm` in `PATH`; put `target/x86_64-unknown-linux-musl/release` first. Adapter tests in Python are skipped if the framework is not installed.
 - `make example` and `make ask` start real Claude Code sessions on the user's account.
-- CI runs lint, unit, e2e, SDK tests and the image build, but not the example or Kubernetes tests.
+- CI runs lint, unit, e2e, cloud plugin tests, SDK tests and the image build, but not the example or Kubernetes tests.
 
 ## Architecture
 
@@ -37,6 +38,12 @@ One static binary plays every role: CLI, per-sandbox host daemon (`__daemon`), g
 
 **Programmatic access.** `serve.rs` (web UI, HTTP API) and `mcp.rs` go through `ops.rs`, which runs the CLI as a subprocess. That is what makes local and Kubernetes behave the same, so a new operation belongs in the CLI first. Both SDKs in `sdk/` are clients of the HTTP API; by default they start a private `boxvm serve --until-stdin-closes`.
 
+**Editors.** `code.rs` installs sshd in the guest and writes an ssh config whose ProxyCommand is the hidden `boxvm __ssh`, so no port is opened. In a cluster that command runs inside the pod, so the runner image must be as new as the CLI. Under WSL it also writes the Windows-side config. `tui.rs` runs the CLI for everything, like `ops.rs`.
+
+**Settings.** `define()` in `main.rs` layers profile (`profile.rs`, `profiles/*.toml`), then `boxvm.toml` or a converted `devcontainer.json`, then options.
+
+**Remote machines.** `place.rs` is the choice between Kubernetes and a machine; both offer the same operations. `host.rs` runs `boxvm` on the machine over SSH (`__create` and `__list` are its hidden helpers), so both sides must be the same version. `providers/*.sh` create machines with the cloud's own CLI; the comments at their top are parsed for the CLI, web and TUI forms. A provider must clean up when `create` fails and must check in `delete` that the machine is ours.
+
 **Kubernetes.** `k8s.rs` shells out to `kubectl`. A sandbox is a Secret (its definition), a PVC (its disk) and one privileged pod that runs the same daemon. An init container made from the user's image exports its root filesystem.
 
 `docs/src/how-it-works.md` and `docs/src/security.md` have diagrams and the threat model.
@@ -44,13 +51,15 @@ One static binary plays every role: CLI, per-sandbox host daemon (`__daemon`), g
 ## Rules that keep it secure
 
 - The guest is untrusted, including its root and kernel. Policy decisions are made only on the host; treat everything the agent sends as hostile input.
-- The MCP client is untrusted too: a model may only use directories, hosts and sandboxes the user approved with `boxvm mcp` flags, and must not be able to widen them. SDK tools for models likewise cannot create sandboxes or change rules.
+- The MCP client is untrusted too: a model may only use directories, hosts and sandboxes the user approved with `boxvm mcp` flags, and must not be able to widen them. Remote machines and providers are never exposed to it. SDK tools for models likewise cannot create sandboxes or change rules.
 - Private and local addresses need an explicit rule, even with `--net allow`.
+- Files that come with a project (`devcontainer.json`) must not run anything on the host or read its environment.
 - Every API call needs the token, also on localhost.
 
 ## Keep in step
 
-- Files in `web/` and `assets/logo.svg` are embedded with `include_str!` and routed by hand in `serve.rs`: a new file needs a route, and a new top-level directory needs a `COPY` in `deploy/Containerfile`. The logo is copied to `docs/theme/favicon.svg` and `docs/src/images/logo.svg`.
+- Files in `web/`, `profiles/`, `providers/` and `assets/logo.svg` are embedded with `include_str!`. A new file in `web/` needs a route in `serve.rs`, and a new top-level directory needs a `COPY` in `deploy/Containerfile`. The logo is copied to `docs/theme/favicon.svg` and `docs/src/images/logo.svg`.
+- `deploy/k8s.yaml` and the chart in `deploy/helm/boxvm` must render the same objects; `make helm` checks it. `appVersion` follows `Cargo.toml`.
 - The two SDKs have the same API and the same tools; change both, and `docs/src/sdk.md`.
 - `docs/src/examples.md` includes code by `ANCHOR` comments in the examples.
 - Plugin versions in `plugins/boxvm/.claude-plugin` and `.codex-plugin` match each other, independent of `Cargo.toml`. The release tag must match `Cargo.toml` and both SDKs, and `deploy/k8s.yaml` names the image version twice.

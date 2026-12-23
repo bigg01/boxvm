@@ -3,6 +3,8 @@
 boxvm is new, was created entirely with AI and has not been audited. It is built to contain code you do not
 trust, but do not make it your only defence against a determined attacker.
 
+The [Threat model](threat-model.md) has the details, including known open gaps.
+
 ## What it protects against
 
 Code in a sandbox, including root and its kernel, should not be able to:
@@ -30,5 +32,7 @@ Code in a sandbox, including root and its kernel, should not be able to:
 
 Secrets you pass with `-e` are visible to everything in the sandbox. They are
 stored in `~/.local/share/boxvm`, which only you can read.
+
+For machines you reach over SSH, see [Remote machines](remote.md#security).
 
 On Kubernetes the pods are privileged; see [Kubernetes](kubernetes.md#security).

@@ -35,12 +35,16 @@ export interface BoxvmOptions {
   token?: string;
   /** Program that starts the private server. */
   binary?: string;
+  /** Remote machine to use, as named by `boxvm host`. */
+  host?: string;
 }
 
 /** Same meaning as the options of `boxvm create`. */
 export interface CreateOptions {
   image?: string;
   name?: string;
+  /** Set of permissions to start from, such as `python`. */
+  profile?: string;
   /** Network rules such as `@pypi` or `api.example.com:443`. Default: no network. */
   allow?: string[];
   deny?: string[];
@@ -94,6 +98,7 @@ export class Boxvm {
   private constructor(
     private readonly url: URL,
     private readonly token: string,
+    private readonly host?: string,
     private server?: ChildProcess,
   ) {}
 
@@ -106,7 +111,7 @@ export class Boxvm {
     if (url) {
       const token = options.token ?? process.env.BOXVM_TOKEN;
       if (!token) throw new BoxvmError('a token is required to connect to a boxvm server');
-      return new Boxvm(new URL(url), token);
+      return new Boxvm(new URL(url), token, options.host);
     }
     const token = randomBytes(24).toString('hex');
     const binary = options.binary ?? 'boxvm';
@@ -123,7 +128,7 @@ export class Boxvm {
     server.unref();
     (server.stdin as unknown as { unref(): void }).unref();
     (server.stdout as Readable & { unref(): void }).unref();
-    return new Boxvm(new URL(line.slice(line.indexOf('http://')).trim()), token, server);
+    return new Boxvm(new URL(line.slice(line.indexOf('http://')).trim()), token, options.host, server);
   }
 
   /** Stop the private server, if any. Sandboxes keep running. */
@@ -156,6 +161,7 @@ export class Boxvm {
           agent: false,
           headers: {
             Authorization: `Bearer ${this.token}`,
+            ...(this.host && { 'X-Boxvm-Host': this.host }),
             ...(data && { 'Content-Length': data.byteLength, ...(!raw && { 'Content-Type': 'application/json' }) }),
           },
         },

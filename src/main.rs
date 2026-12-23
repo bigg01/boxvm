@@ -1,31 +1,42 @@
 mod agent;
 mod client;
+mod code;
 mod config;
 mod daemon;
+mod host;
 mod k8s;
 mod mcp;
 mod ops;
+mod place;
 mod policy;
+mod profile;
 mod proto;
 mod serve;
 mod setup;
+mod tui;
 mod vmm;
 
 use anyhow::{bail, Context, Result};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use config::{Mount, Sandbox};
+use place::Place;
 use policy::Action;
 use proto::ExecSpec;
 use std::fs;
 use std::io::{BufRead, Seek};
 use std::path::{Path, PathBuf};
 
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "\nCreated by ", env!("CARGO_PKG_AUTHORS"), ", https://github.com/bigg01/boxvm");
+
 /// Local microVM sandboxes with host-enforced network and filesystem policy.
 #[derive(Parser)]
-#[command(version, arg_required_else_help = true)]
+#[command(version = VERSION, propagate_version = true, arg_required_else_help = true)]
 struct Cli {
     #[command(flatten)]
     cluster: k8s::ClusterArgs,
+    /// Run sandboxes on this remote machine; see `boxvm host`
+    #[arg(long, value_name = "NAME", env = "BOXVM_HOST")]
+    host: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -64,6 +75,17 @@ enum Cmd {
     },
     /// Open a shell in a sandbox, starting it if needed
     Shell { name: String },
+    /// Open a sandbox in VS Code or VSCodium, creating it for the current directory if needed
+    #[command(after_help = "A new sandbox is set up from boxvm.toml, or else from devcontainer.json, and shares the\ncurrent directory. With --k8s it gets a copy instead.")]
+    Code {
+        /// Sandbox [default: named after the current directory]
+        name: Option<String>,
+        /// [default: the first one installed]
+        #[arg(long)]
+        editor: Option<code::Editor>,
+        #[command(flatten)]
+        opts: Create,
+    },
     /// Start a sandbox
     Start { name: String },
     /// Shut a sandbox down, keeping its disk
@@ -83,6 +105,8 @@ enum Cmd {
     },
     /// Copy a file or directory: one side is SANDBOX:/path. Needs tar in the sandbox
     Cp { source: String, target: String },
+    /// Manage sandboxes in a full-screen terminal interface
+    Tui,
     /// Serve the web UI and HTTP API
     Serve {
         #[arg(long, default_value = "127.0.0.1:7777")]
@@ -111,14 +135,37 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<NetCmd>,
     },
+    /// List permission profiles, or add your own
+    #[command(visible_alias = "template")]
+    Profile {
+        #[command(subcommand)]
+        cmd: Option<ProfileCmd>,
+    },
     /// Show the guest console
     Console { name: String },
     /// Fetch or update the guest kernel
     Setup,
     /// Delete cached root disks that no sandbox uses
     Prune,
+    /// Print the completion script for your shell, such as: source <(boxvm completion bash)
+    Completion { shell: clap_complete::Shell },
+    /// Manage remote machines that run sandboxes: your own, or created at a cloud provider
+    Host {
+        #[command(subcommand)]
+        cmd: HostCmd,
+    },
+    /// Create from a complete definition on standard input
+    #[command(name = "__create", hide = true)]
+    CreateRaw {
+        #[arg(long)]
+        pull: bool,
+    },
+    #[command(name = "__list", hide = true)]
+    ListRaw,
     #[command(name = "__daemon", hide = true)]
     Daemon { name: String },
+    #[command(name = "__ssh", hide = true)]
+    Ssh { host: String },
     #[command(name = "__pod", hide = true)]
     Pod { name: String },
     #[command(name = "__export", hide = true)]
@@ -156,7 +203,67 @@ enum NetCmd {
     Presets,
 }
 
-#[derive(Args)]
+#[derive(Subcommand)]
+enum HostCmd {
+    /// List machines
+    Ls {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Use a Linux machine you already have. Installs boxvm and what it needs there
+    Add {
+        name: String,
+        /// [USER@]ADDRESS[:PORT]; the user needs sudo, or is root
+        target: String,
+    },
+    /// Create a machine at a provider and install boxvm on it. This usually costs money
+    Create {
+        name: String,
+        /// See `boxvm host providers`
+        #[arg(short, long)]
+        provider: String,
+        #[arg(short, long = "option", value_name = "KEY=VALUE")]
+        options: Vec<String>,
+        /// Do not ask
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// List providers and their options
+    Providers {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Turn a machine on
+    Start { name: String },
+    /// Turn a machine off, with all its sandboxes
+    Stop { name: String },
+    /// Delete a machine that boxvm created, or forget one you added
+    Rm {
+        name: String,
+        /// Do not ask
+        #[arg(short, long)]
+        yes: bool,
+    },
+    /// Update boxvm on a machine, or finish a setup that failed
+    Setup { name: String },
+}
+
+#[derive(Subcommand)]
+enum ProfileCmd {
+    /// List profiles
+    Ls,
+    /// Print a profile
+    Show { name: String },
+    /// Create a profile of your own and print where it is
+    New {
+        name: String,
+        /// Profile to build on
+        #[arg(long, value_name = "NAME")]
+        from: Option<String>,
+    },
+}
+
+#[derive(Args, Default, PartialEq)]
 struct Create {
     /// Config file [default: ./boxvm.toml if present]
     #[arg(short, long)]
@@ -164,6 +271,9 @@ struct Create {
     /// Ignore ./boxvm.toml
     #[arg(long, conflicts_with = "config")]
     no_config: bool,
+    /// Template to start from, such as `claude`; see `boxvm profile`
+    #[arg(long, visible_alias = "template", value_name = "NAME")]
+    profile: Option<String>,
     /// Container image for the root filesystem
     #[arg(short, long)]
     image: Option<String>,
@@ -222,15 +332,57 @@ fn main() {
     std::process::exit(code);
 }
 
+/// kubectl runs a program called `kubectl-boxvm` as `kubectl boxvm`.
+fn parse(args: Vec<std::ffi::OsString>) -> Cli {
+    let plugin = args.first().and_then(|a| Path::new(a).file_name()).is_some_and(|n| n == "kubectl-boxvm");
+    let mut cmd = Cli::command();
+    if plugin {
+        cmd = cmd.bin_name("kubectl boxvm");
+    }
+    let mut cli = Cli::from_arg_matches(&cmd.get_matches_from(args)).unwrap_or_else(|e| e.exit());
+    if plugin {
+        cli.cluster.force();
+    }
+    cli
+}
+
 fn real_main() -> Result<i32> {
-    let cli = Cli::parse();
-    let be = Backend(cli.cluster.cluster());
+    let cli = parse(std::env::args_os().collect());
+    if std::env::var_os("BOXVM_REMOTE").is_some() && matches!(cli.cmd, Cmd::Exec { .. } | Cmd::Shell { .. } | Cmd::Ssh { .. }) {
+        client::exit_with_reader();
+    }
+    let host = cli.host.filter(|h| !h.is_empty());
+    let be = Backend(match (host, cli.cluster.cluster()) {
+        (Some(_), Some(_)) => bail!("choose either --host or --k8s"),
+        // `host` commands name their machine themselves.
+        (Some(h), None) if !matches!(cli.cmd, Cmd::Host { .. }) => Some(Place::Host(host::Host::load(&h)?)),
+        (_, k) => k.map(Place::K8s),
+    });
     match cli.cmd {
         Cmd::Daemon { name } => daemon::main(&name)?,
         Cmd::Pod { name } => k8s::pod_main(&name)?,
         Cmd::Export { dir } => k8s::export(&dir)?,
         Cmd::Mkfs { tree, out } => setup::make_ext4(&tree, &out)?,
         Cmd::Initrd { dir } => setup::prebuild(&dir)?,
+        Cmd::Completion { shell } => {
+            // Into memory first: a closed pipe would make the generator panic.
+            let mut b = vec![];
+            clap_complete::generate(shell, &mut Cli::command(), "boxvm", &mut b);
+            std::io::Write::write_all(&mut std::io::stdout(), &b)?;
+        }
+        Cmd::Host { cmd } => host_cmd(cmd)?,
+        Cmd::CreateRaw { pull } => {
+            let mut sb: Sandbox = serde_json::from_reader(std::io::stdin()).context("reading the definition")?;
+            config::valid_name(&sb.name)?;
+            if !sb.mounts.is_empty() {
+                bail!("shared directories are not supported here");
+            }
+            // The client does not know how large this machine is.
+            sb.cpus = sb.cpus.clamp(1, std::thread::available_parallelism()?.get() as u32);
+            create_local(&mut sb, pull)?;
+        }
+        Cmd::ListRaw => println!("{}", serde_json::to_string(&sandboxes(&be)?)?),
+        Cmd::Tui => return tui::main(ops::Ops { cluster: be.0 }),
         Cmd::Serve { listen, until_stdin_closes } => serve::main(ops::Ops { cluster: be.0 }, listen, until_stdin_closes)?,
         Cmd::Mcp { allow_mount, allow, sandbox } => mcp::main(ops::Ops { cluster: be.0 }, mcp::Limits::new(allow_mount, allow, sandbox)?)?,
         Cmd::Create { name, opts } => {
@@ -261,6 +413,8 @@ fn real_main() -> Result<i32> {
             be.start(&name)?;
             return be.exec(&name, client::interactive(), ExecArgs::default());
         }
+        Cmd::Code { name, editor, opts } => return code::main(&be, name, editor, opts),
+        Cmd::Ssh { host } => return code::proxy(&be, &host),
         Cmd::Start { name } => be.start(&name)?,
         Cmd::Stop { name } => be.stop(&name)?,
         Cmd::Rm { names, force } => {
@@ -275,6 +429,11 @@ fn real_main() -> Result<i32> {
         Cmd::Inspect { name } => println!("{}", serde_json::to_string_pretty(&be.load(&name)?)?),
         Cmd::Net { name, cmd } => return net(&be, &name, cmd),
         Cmd::Cp { source, target } => return cp(&be, &source, &target),
+        Cmd::Profile { cmd } => match cmd.unwrap_or(ProfileCmd::Ls) {
+            ProfileCmd::Ls => profile::list()?,
+            ProfileCmd::Show { name } => print!("{}", profile::text(&name)?),
+            ProfileCmd::New { name, from } => profile::new(&name, from)?,
+        },
         Cmd::Console { name } => {
             be.load(&name)?;
             if let Some(k) = &be.0 {
@@ -298,15 +457,84 @@ struct ExecArgs {
     env: Vec<(String, String)>,
 }
 
-/// Where sandboxes run: on this machine, or in a cluster.
-struct Backend(Option<k8s::Cluster>);
+fn ask(question: &str) -> Result<()> {
+    if !client::interactive() {
+        bail!("this needs confirmation; pass --yes");
+    }
+    eprint!("{question} [y/N] ");
+    let mut a = String::new();
+    std::io::stdin().read_line(&mut a)?;
+    if !a.trim().eq_ignore_ascii_case("y") {
+        bail!("cancelled");
+    }
+    Ok(())
+}
+
+fn host_cmd(cmd: HostCmd) -> Result<()> {
+    match cmd {
+        HostCmd::Ls { json } => {
+            let all = host::list_json()?;
+            if json {
+                println!("{}", serde_json::to_string(&all)?);
+                return Ok(());
+            }
+            println!("{:<16} {:<12} {:<12} ADDRESS", "NAME", "STATUS", "PROVIDER");
+            for h in all {
+                let s = |k: &str| h[k].as_str().unwrap_or("-").to_string();
+                println!("{:<16} {:<12} {:<12} {}", s("name"), s("status"), s("provider"), s("address"));
+            }
+        }
+        HostCmd::Add { name, target } => {
+            host::add(&name, &target)?;
+            println!("Ready. Use it with: boxvm --host {name} run");
+        }
+        HostCmd::Create { name, provider, options, yes } => {
+            let p = host::Provider::load(&provider)?;
+            let options = options.iter().map(|o| o.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).with_context(|| format!("invalid option {o:?}; expected KEY=VALUE"))).collect::<Result<_>>()?;
+            if !yes {
+                eprintln!("{}: {}", p.title, p.note);
+                ask(&format!("Create {name}?"))?;
+            }
+            host::create(&name, &provider, options)?;
+            println!("Ready. Use it with: boxvm --host {name} run");
+        }
+        HostCmd::Providers { json } => {
+            let all = host::Provider::all()?;
+            if json {
+                println!("{}", serde_json::to_string(&all.iter().map(|p| p.to_json()).collect::<Vec<_>>())?);
+                return Ok(());
+            }
+            for p in all {
+                println!("{}  {}{}\n  {}", p.name, p.title, p.missing().map(|m| format!("  ({m})")).unwrap_or_default(), p.note);
+                for (k, d, h) in &p.options {
+                    println!("    -o {:<26} {h}", format!("{k}={d}"));
+                }
+                println!();
+            }
+        }
+        HostCmd::Start { name } => host::Host::load(&name)?.start()?,
+        HostCmd::Stop { name } => host::Host::load(&name)?.stop()?,
+        HostCmd::Rm { name, yes } => {
+            let h = host::Host::load(&name)?;
+            if h.provider.is_some() && !yes {
+                ask(&format!("Delete machine {name} ({}) with all its sandboxes?", h.address))?;
+            }
+            h.remove()?;
+        }
+        HostCmd::Setup { name } => host::update(&name)?,
+    }
+    Ok(())
+}
+
+/// Where sandboxes run: on this machine, or somewhere else.
+struct Backend(Option<Place>);
 
 impl Backend {
     fn create(&self, name: &str, o: Create, ephemeral: bool) -> Result<()> {
         let pull = o.pull;
-        let mut sb = define(name, o)?;
+        let mut sb = define(name, o, None, self.0.is_some())?;
         match &self.0 {
-            Some(k) => k.create(&sb, ephemeral),
+            Some(k) => k.create(&sb, ephemeral, pull),
             None => create_local(&mut sb, pull),
         }
     }
@@ -426,19 +654,29 @@ fn parse_env(v: &[String]) -> Result<Vec<(String, String)>> {
 }
 
 /// Combine config file and options into a definition, without touching the image.
-fn define(name: &str, o: Create) -> Result<Sandbox> {
+/// `given` replaces the config file; its paths are relative to the directory.
+fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, remote: bool) -> Result<Sandbox> {
     config::valid_name(name)?;
     let cwd = std::env::current_dir()?;
     let default = cwd.join("boxvm.toml");
     let path = o.config.or_else(|| (!o.no_config && default.exists()).then_some(default));
-    let (file, base) = match &path {
-        Some(p) => {
+    let (mut file, base) = match (given, &path) {
+        (Some(g), _) => g,
+        (None, Some(p)) => {
             let text = fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
             let f: config::FileConfig = toml::from_str(&text).with_context(|| format!("in {}", p.display()))?;
             (f, p.canonicalize()?.parent().unwrap().to_path_buf())
         }
-        None => Default::default(),
+        (None, None) => Default::default(),
     };
+
+    // A profile lies below everything else, and its paths belong to no directory.
+    let mut everywhere = (vec![], vec![]);
+    if let Some(p) = o.profile.as_ref().or(file.profile.as_ref()) {
+        let mut p = profile::load(p)?;
+        everywhere = (std::mem::take(&mut p.hide), std::mem::take(&mut p.protect));
+        file = p.with(file);
+    }
 
     let mut mounts: Vec<Mount> = vec![];
     for (list, base) in [(&file.mounts, &base), (&o.mounts, &cwd)] {
@@ -457,11 +695,22 @@ fn define(name: &str, o: Create) -> Result<Sandbox> {
         a.iter().map(|p| config::resolve(p, &base)).chain(b.iter().map(|p| config::resolve(p, &cwd))).collect()
     };
     config::attach_paths(&mut mounts, &paths(&file.hide, &o.hide)?, &paths(&file.protect, &o.protect)?)?;
+    for m in &mut mounts {
+        m.read_only |= file.read_only;
+        for (list, to) in [(&everywhere.0, &mut m.hide), (&everywhere.1, &mut m.protect)] {
+            for p in list {
+                // Resolved like other paths, so that a symlink cannot point outside.
+                if let Ok(p) = m.source.join(p).canonicalize() {
+                    to.extend(p.strip_prefix(&m.source).ok().filter(|r| !r.as_os_str().is_empty()).map(PathBuf::from));
+                }
+            }
+        }
+    }
     if !mounts.is_empty() {
         config::guard_state(&mut mounts, &config::data_dir()?.canonicalize()?)?;
     }
 
-    let mut network = file.network;
+    let mut network = file.network.policy();
     network.allow.extend(o.allow);
     network.deny.extend(o.deny);
     network.default = o.net.unwrap_or(network.default);
@@ -470,7 +719,7 @@ fn define(name: &str, o: Create) -> Result<Sandbox> {
     let image_name = o.image.or(file.image).unwrap_or_else(|| config::DEFAULT_IMAGE.into());
     let host_cpus = std::thread::available_parallelism()?.get() as u32;
     let cpus = o.cpus.or(file.cpus).unwrap_or(host_cpus.min(4));
-    if cpus == 0 || cpus > host_cpus {
+    if cpus == 0 || (cpus > host_cpus && !remote) {
         bail!("cpus must be between 1 and {host_cpus}");
     }
     let memory_mib = config::parse_size_mib(&o.memory.or(file.memory).unwrap_or("2G".into()))?;
@@ -485,6 +734,7 @@ fn define(name: &str, o: Create) -> Result<Sandbox> {
     let workdir = o.workdir.or(file.workdir).or_else(|| mounts.first().map(|m| m.target.clone()));
     Ok(Sandbox {
         name: name.into(),
+        share_uid: None,
         image: image_name,
         cpus,
         memory_mib,
@@ -511,10 +761,15 @@ fn create_local(sb: &mut Sandbox, pull: bool) -> Result<()> {
     let nonempty = |s: String| (!s.is_empty()).then_some(s);
     sb.user = sb.user.take().or(nonempty(image.config.user));
     sb.workdir = sb.workdir.take().or(nonempty(image.config.working_dir));
+    sb.share_uid = setup::uid_in(&image.disk, sb.user.as_deref().unwrap_or("0"));
     config::private_dir(dir.clone())?;
     let r = setup::create_disk(&image.disk, &dir.join("disk.qcow2"), sb.disk_mib)
-        .and_then(|_| Ok(fs::write(dir.join("base"), image.disk.to_str().context("state path is not UTF-8")?)?))
-        .and_then(|_| sb.save());
+        .and_then(|_| {
+            fs::write(dir.join("base"), image.disk.to_str().context("state path is not UTF-8")?)?;
+            Ok(fs::File::open(dir.join("base"))?.sync_all()?)
+        })
+        .and_then(|_| sb.save())
+        .and_then(|_| config::sync_dir(dir.parent().context("no parent")?));
     if r.is_err() {
         let _ = fs::remove_dir_all(&dir);
     }
@@ -527,6 +782,7 @@ fn remove_local(name: &str) -> Result<()> {
         fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
     }
     let _ = fs::remove_dir_all(config::runtime_dir(name)?);
+    let _ = fs::remove_file(config::data_dir()?.join(format!("ssh/0-{name}.boxvm.conf")));
     Ok(())
 }
 
@@ -743,4 +999,17 @@ fn prune() -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kubectl_plugin_uses_the_cluster() {
+        let on = |args: &[&str]| parse(args.iter().map(Into::into).collect()).cluster.cluster().is_some();
+        assert!(on(&["/usr/local/bin/kubectl-boxvm", "-n", "team", "ls"]));
+        assert!(on(&["boxvm", "--k8s", "ls"]));
+        assert!(!on(&["/usr/local/bin/boxvm", "ls"]));
+    }
 }

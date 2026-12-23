@@ -13,10 +13,36 @@ check() { # description, expected substring, actual
 refute() { if [[ "$3" == *"$2"* ]]; then echo "FAIL  $1: found '$2'"; else echo "ok    $1"; fi; }
 box() { timeout 50 "$B" "$@" </dev/null 2>&1; }
 
+t_code() {
+  # Its own home, so that your ssh config stays as it is.
+  export XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share} XDG_CONFIG_HOME=$T/cfg HOME=$T/home; p=$T/$ID-code; mkdir -p "$HOME/.ssh" "$HOME/bin" "$p/.devcontainer"; cd "$p" || return
+  echo 'Host *' > "$HOME/.ssh/config"; n=$(basename "$p")
+  echo '{ "image": "'$IMG'", "containerEnv": {"A": "b c"}, "postCreateCommand": "echo made > made", }' > .devcontainer/devcontainer.json
+  o=$(box code --editor none); check "dev container" "ssh root@$n.boxvm" "$o"; check "create command" made "$(cat made)"
+  s="timeout 20 ssh -F $HOME/.ssh/config $n.boxvm"
+  check "ssh with the sandbox's environment" "b c $n" "$($s 'echo $A $(hostname)' 2>&1)"
+  check "ssh keeps binary data" 3000000 "$(head -c 3000000 /dev/zero | $s 'wc -c' 2>&1)"
+  refute "package mirror is closed again" @alpine "$(box net $n)"
+  check "config comes first and is added once" "1 Host" "$(grep -c ^Include "$HOME/.ssh/config") $(tail -1 "$HOME/.ssh/config")"
+  box code --editor none >/dev/null; check "only one Include" 1 "$(grep -c ^Include "$HOME/.ssh/config")"
+  printf '#!/bin/sh\necho "$@" > %s/ide\n' "$T" > "$HOME/bin/openide"; chmod +x "$HOME/bin/openide"
+  check "local IDE" "boxvm shell $n" "$(PATH=$HOME/bin:$PATH box code --editor openide)"; sleep .3; check "IDE gets the project" "$p" "$(cat "$T/ide")"
+}
+t_profile() {
+  export XDG_CONFIG_HOME=$T/pcfg; w=$T/pw; mkdir -p "$w/.git/hooks"; echo k > "$w/.env"
+  box profile new mine --from python >/dev/null; sed -i 's/^allow = .*/allow = ["example.org"]/' "$XDG_CONFIG_HOME/boxvm/profiles/mine.toml"
+  o=$(box run --profile mine -i $IMG -v "$w:/w" -- sh -c 'echo "env=[$(cat /w/.env)]"; touch /w/.git/hooks/x; touch /w/ok && echo wrote')
+  check "own profile hides" "env=[]" "$o"; check "and protects" "Read-only" "$o"; check "the rest is writable" wrote "$o"
+  check "review is read-only" "Read-only" "$(box run --profile review -i $IMG -v "$w:/w" -- touch /w/no)"
+  check "template is another word for profile" "@anthropic" "$(box template show claude)"
+  box create $ID-prof --no-config --template mine -i $IMG >/dev/null; check "rules add up" '"@pypi", "@github", "example.org"' "$(box net $ID-prof)"
+}
 t_basic() {
+  check "completion" "--editor" "$(bash -c 'source <("$B" completion bash); COMP_WORDS=(boxvm code --ed); COMP_CWORD=2; _boxvm boxvm --ed code; echo "${COMPREPLY[@]}"' 2>&1)"
   o=$(box run --no-config -i $IMG -m 2G -- sh -c 'id -u; uname -r; echo err >&2; exit 7'; echo "code=$?")
   check "exit code is passed on" code=7 "$o"; check "guest kernel" -virt "$o"; check stderr err "$o"
   check "stdin" 5000000 "$(head -c 5000000 /dev/zero | timeout 50 "$B" run --no-config -i $IMG -m 256M -- sh -c 'cat | wc -c')"
+  for c in "" run tui; do check "version flag: boxvm $c" "Created by" "$(box $c --version)"; done
   check "unknown command" "cannot run" "$(box run --no-config -i $IMG -- nope)"
   check "tty" "rows 24" "$(script -qec "$B run --no-config -i $IMG -- stty -a" /dev/null </dev/null)"
 }
@@ -103,6 +129,7 @@ t_web() {
   a() { curl -s -m40 -H "Authorization: Bearer $BOXVM_TOKEN" -H 'Content-Type: application/json' "$@"; }; u=http://127.0.0.1:17777; n=$ID-web
   check "token required" 401 "$(curl -s -o /dev/null -w '%{http_code}' $u/api/sandboxes)"; check "page" "<title>boxvm" "$(curl -s $u/)"
   check "create" $n "$(a $u/api/sandboxes -d "{\"name\":\"$n\",\"image\":\"$IMG\",\"allow\":[\"example.com\"]}")"
+  check "version" '"version":"' "$(a $u/api/info)"; check "templates" '"name":"claude"' "$(a $u/api/info)"
   check "option injection is refused" "invalid sandbox name" "$(a $u/api/sandboxes -d '{"name":"--help"}')"
   check "exec" '"stdout":"hi\n"' "$(a $u/api/sandboxes/$n/exec -d '{"command":["echo","hi"]}')"
   a $u/api/sandboxes/$n/net -d '{"action":"allow","rules":["foo.com:1"]}' >/dev/null; check "edit policy" foo.com:1 "$(a $u/api/sandboxes)"
@@ -122,7 +149,7 @@ P
   a -X DELETE $u/api/sandboxes/$n >/dev/null; refute "delete" $n "$(a $u/api/sandboxes)"; kill $srv
 }
 
-all=(basic files net life mcp web); [ $# -gt 0 ] && all=("$@")
+all=(basic files net life mcp web code profile); [ $# -gt 0 ] && all=("$@")
 for t in "${all[@]}"; do t_$t > "$T/$t.out" 2>&1 & pids+=($!); done
 wait "${pids[@]}"
 for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; done

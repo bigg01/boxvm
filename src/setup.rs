@@ -1,7 +1,7 @@
 //! Prepares what the VMs boot from: a kernel, an initramfs and root disks.
 //! All of it runs without root, using podman to fetch and unpack images.
 
-use crate::config::{data_dir, private_dir};
+use crate::config::{data_dir, private_dir, replace};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -66,13 +66,14 @@ pub fn boot_files(refresh: bool) -> Result<Boot> {
         let _ = fs::remove_dir_all(&modules);
         let _ = fs::remove_file(&initrd);
         fs::rename(tmp.join("modules"), &modules)?;
-        fs::rename(tmp.join("vmlinuz"), &kernel)?;
+        nix::unistd::syncfs(fs::File::open(&modules)?)?; // many small files
+        replace(&tmp.join("vmlinuz"), &kernel)?;
         fs::remove_dir_all(&tmp)?;
     }
     if !initrd.exists() || !newer_than_exe(&initrd) {
         let tmp = dir.join("initrd.tmp");
         build_initrd(&modules, &tmp)?;
-        fs::rename(tmp, &initrd)?;
+        replace(&tmp, &initrd)?;
     }
     Ok(Boot { kernel, initrd })
 }
@@ -199,7 +200,7 @@ pub fn image(name: &str, pull: bool) -> Result<Image> {
             trap 'podman image unmount "$1" >/dev/null' EXIT
             "$3" __mkfs "$m" "$2"
         "#, "sh", &info.id]).arg(&tmp).arg(std::env::current_exe()?))?;
-        fs::rename(tmp, &disk)?;
+        replace(&tmp, &disk)?;
     }
     Ok(Image { disk, config: info.config })
 }
@@ -214,11 +215,21 @@ pub fn make_ext4(tree: &Path, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Look a `user[:group]` up in an image's /etc/passwd.
+pub fn uid_in(disk: &Path, user: &str) -> Option<u32> {
+    let user = user.split(':').next()?;
+    if let Ok(n) = user.parse() {
+        return Some(n);
+    }
+    let passwd = run(Command::new("debugfs").args(["-R", "cat /etc/passwd"]).arg(disk)).ok()?;
+    passwd.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|f| f.len() >= 7 && f[0] == user)?[2].parse().ok()
+}
+
 pub fn create_disk(base: &Path, out: &Path, mib: u64) -> Result<()> {
     let base_mib = fs::metadata(base)?.len().div_ceil(1 << 20);
     if mib < base_mib {
         bail!("the image needs a disk of at least {base_mib}M");
     }
     run(Command::new("qemu-img").args(["create", "-q", "-f", "qcow2", "-F", "raw", "-b"]).arg(base).arg(out).arg(format!("{mib}M")))?;
-    Ok(())
+    Ok(fs::File::open(out)?.sync_all()?)
 }

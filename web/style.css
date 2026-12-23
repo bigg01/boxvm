@@ -28,6 +28,8 @@ button:disabled { opacity: .55; cursor: default; }
 
 aside { border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 14px; overflow: auto; }
 aside header { display: flex; align-items: center; justify-content: space-between; padding: 0 4px; }
+aside footer { margin-top: auto; padding: 0 4px; font-size: 12px; color: var(--dim); }
+aside footer a { color: inherit; }
 #list { display: flex; flex-direction: column; gap: 2px; }
 #list button { display: grid; grid-template-columns: 10px minmax(0, 1fr); column-gap: 9px; align-items: center; text-align: left; border-color: transparent; background: none; padding: 7px 8px; }
 #list button[aria-current] { background: var(--panel); border-color: var(--line); }
@@ -63,12 +65,22 @@ label.row { justify-content: space-between; }
 .none { color: var(--dim); }
 #mounts code { font: 12.5px/1.6 var(--mono); overflow-wrap: anywhere; }
 
+#place { flex: 1; min-width: 0; }
+#hosts { list-style: none; margin: 10px 0 18px; }
+#hosts li { display: flex; align-items: center; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+#hosts li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#hosts small { display: block; }
+#hosts button { padding: 3px 9px; font-size: 13px; }
+#host-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#provider-note { color: var(--dim); }
+
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; padding: 20px; width: min(470px, calc(100vw - 24px)); }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog form { display: flex; flex-direction: column; gap: 12px; }
 dialog label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
 dialog small { font-weight: 400; }
-dialog input, dialog textarea { width: 100%; font-weight: 400; resize: vertical; }
+#machines { width: min(560px, calc(100vw - 24px)); }
+dialog input, dialog select, dialog textarea { width: 100%; font-weight: 400; resize: vertical; }
 .cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .error:empty { display: none; }
 #toast { position: fixed; bottom: 16px; left: 50%; translate: -50%; max-width: min(620px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--bad); border-radius: 8px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }

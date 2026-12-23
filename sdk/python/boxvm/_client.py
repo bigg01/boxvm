@@ -43,10 +43,11 @@ class Boxvm:
 
     With a ``url`` (or ``BOXVM_URL``) it uses that server. Otherwise it starts a
     private one on this machine, which ends with this object or process. Safe to
-    use from several threads.
+    use from several threads. ``host`` selects a remote machine that
+    ``boxvm host`` knows.
     """
 
-    def __init__(self, url: str | None = None, token: str | None = None, *, binary: str = "boxvm"):
+    def __init__(self, url: str | None = None, token: str | None = None, *, binary: str = "boxvm", host: str | None = None):
         self._server: subprocess.Popen[str] | None = None
         url = url or os.environ.get("BOXVM_URL")
         token = token or os.environ.get("BOXVM_TOKEN")
@@ -59,6 +60,7 @@ class Boxvm:
         if self._url.scheme not in ("http", "https") or not self._url.hostname:
             raise BoxvmError(f"invalid url {url!r}")
         self._token = token
+        self._host = host
 
     def _start(self, binary: str, token: str) -> str:
         try:
@@ -96,6 +98,8 @@ class Boxvm:
         assert self._url.hostname
         conn = kind(self._url.hostname, self._url.port)
         headers = {"Authorization": f"Bearer {self._token}"}
+        if self._host:
+            headers["X-Boxvm-Host"] = self._host
         if body is not None and not isinstance(body, bytes):
             body = json.dumps(body).encode()
             headers["Content-Type"] = "application/json"
@@ -120,6 +124,7 @@ class Boxvm:
         image: str | None = None,
         *,
         name: str | None = None,
+        profile: str | None = None,
         allow: Sequence[str] = (),
         deny: Sequence[str] = (),
         mounts: Sequence[str] = (),
@@ -140,7 +145,7 @@ class Boxvm:
         """
         name = name or f"sdk-{secrets.token_hex(6)}"
         spec = {
-            "name": name, "image": image, "cpus": cpus, "memory": memory, "disk": disk, "user": user, "workdir": workdir,
+            "name": name, "profile": profile, "image": image, "cpus": cpus, "memory": memory, "disk": disk, "user": user, "workdir": workdir,
             "allow": list(allow), "deny": list(deny), "mounts": list(mounts), "hide": list(hide),
             "protect": list(protect), "ports": list(ports), "env": dict(env or {}),
         }

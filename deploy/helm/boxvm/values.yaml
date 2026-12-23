@@ -1,0 +1,32 @@
+image:
+  repository: ghcr.io/bigg01/boxvm
+  tag: "" # default: the chart's appVersion
+  pullPolicy: IfNotPresent
+
+# Whoever has the token can run privileged pods in this namespace. Create it with
+#   kubectl -n NAMESPACE create secret generic boxvm-web --from-literal=token=$(openssl rand -hex 24)
+token:
+  existingSecret: boxvm-web # key: token
+  value: "" # or let the chart create a Secret; do not commit this to Git
+
+# For sandbox disks. Empty: the cluster's default.
+storageClass: ""
+
+resources:
+  requests: { cpu: 20m, memory: 64Mi }
+  limits: { memory: 256Mi }
+
+# These apply to the web UI, not to sandboxes.
+nodeSelector: {}
+tolerations: []
+
+service:
+  type: ClusterIP
+  port: 7777
+
+ingress:
+  enabled: false
+  className: ""
+  host: boxvm.example.com
+  annotations: {} # terminals use WebSockets, so raise the proxy's read timeout
+  tlsSecret: "" # required: the token must not travel unencrypted
