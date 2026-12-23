@@ -17,7 +17,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", "io-std", "process", "signal", "sync", "time", "macros", "fs"] }
 tokio-vsock = "0.7"
 tar = { version = "0.4", default-features = false }
-toml = "0.9"
+toml = "1.2"
 
 [profile.release]
 strip = true
