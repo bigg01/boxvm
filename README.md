@@ -74,14 +74,15 @@ $ make install    # build and install to ~/.local/bin
 $ make check      # lint, unit tests, tests with real VMs, docs
 ```
 
-To release, set the version in `Cargo.toml`, commit, and push a matching tag:
+To release, set the version in `Cargo.toml`, `sdk/python/pyproject.toml` and
+`sdk/typescript/package.json`, commit, and push a matching tag:
 
 ```console
 $ git tag v0.1.0 && git push origin v0.1.0
 ```
 
-GitHub Actions then runs every check and publishes the Linux binary and the
-Kubernetes image.
+GitHub Actions then runs the checks and publishes the Linux binary, both SDKs and
+the container image.
 
 ## License
 

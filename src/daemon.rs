@@ -309,8 +309,8 @@ async fn publish(d: Arc<Daemon>, l: TcpListener, p: Port) {
 async fn from_cli(d: Arc<Daemon>, mut s: UnixStream) -> Result<()> {
     match proto::recv(&mut s).await {
         Ok(Ctl::Exec { spec }) => {
-            let mut g = d.open(|id| ToGuest::Exec { id, spec }).await?;
-            let _ = copy_bidirectional(&mut s, &mut g).await;
+            let g = d.open(|id| ToGuest::Exec { id, spec }).await?;
+            session(s, g).await;
         }
         Ok(Ctl::Stop) => {
             let _ = d.stop.try_send(());
@@ -318,6 +318,22 @@ async fn from_cli(d: Arc<Daemon>, mut s: UnixStream) -> Result<()> {
         Err(_) => {} // readiness probe
     }
     Ok(())
+}
+
+/// Relay an exec session until the guest is done. A quick command can end before
+/// its input is forwarded; that write fails, but its output must still arrive.
+async fn session(cli: UnixStream, guest: VsockStream) {
+    let (mut cr, mut cw) = cli.into_split();
+    let (mut gr, mut gw) = tokio::io::split(guest);
+    let input = async {
+        let _ = tokio::io::copy(&mut cr, &mut gw).await;
+        let _ = gw.shutdown().await; // tells the guest that the client went away
+        std::future::pending::<()>().await
+    };
+    tokio::select! {
+        _ = tokio::io::copy(&mut gr, &mut cw) => {}
+        _ = input => {}
+    }
 }
 
 async fn from_guest(d: Arc<Daemon>, mut s: VsockStream) -> Result<()> {

@@ -111,6 +111,7 @@ jobs:
           "$BIN" setup
           podman pull -q docker.io/library/alpine:3.22 docker.io/library/buildpack-deps:trixie-scm
       - run: tests/e2e.sh
+      - run: make -j2 --output-sync=target test-sdk-python test-sdk-typescript
 
   image:
     if: github.ref_type != 'tag' # the release builds and pushes it
