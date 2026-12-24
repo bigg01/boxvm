@@ -10,7 +10,7 @@ PYTHON  ?= python3
 LISTEN  ?= 127.0.0.1:7777
 
 .DEFAULT_GOAL := help
-.PHONY: help build install uninstall serve check lint helm unit e2e test-k8s providers test-remote example ask test-sdk test-examples docs docs-serve image image-agent image-cloud image-browser push deploy clean
+.PHONY: help build install uninstall serve check lint helm unit e2e test-k8s providers test-remote example ask test-sdk test-examples editors test-editors docs docs-serve image image-agent image-cloud image-browser push deploy clean
 
 help: ## Show this help
 	@awk -F ':.*## ' '/^[a-z0-9-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -31,8 +31,9 @@ serve: build ## Start the web UI on LISTEN
 check: ## Run lint, unit, e2e, provider tests and docs in parallel
 	@$(MAKE) --no-print-directory -j5 --output-sync=target lint unit e2e providers docs
 
-lint: ## Run clippy; warnings are errors
+lint: ## Run clippy, where warnings are errors, and check the syntax of the web page
 	cargo clippy --tests -- -D warnings
+	node --check web/app.js
 
 helm: ## Check the Helm chart; needs helm and PyYAML
 	tests/helm.sh
@@ -70,6 +71,17 @@ example: build ## Let Claude Code write and run a program in a sandbox; uses you
 
 ask: build ## Give Claude Code your own prompt: make ask PROMPT="..."
 	@examples/claude-code/ask.sh "$$PROMPT"
+
+editors: ## Build the plugins for VS Code and JetBrains into dist/; needs Node.js and JDK 21
+	mkdir -p dist
+	cd plugins/vscode && npm run --silent package -- --out "$(CURDIR)/dist/boxvm-vscode.vsix"
+	cd plugins/jetbrains && ./gradlew --console=plain -q buildPlugin
+	cp plugins/jetbrains/build/distributions/boxvm-jetbrains-*.zip dist/boxvm-jetbrains.zip
+
+test-editors: export BOXVM_TEST_BIN = $(CURDIR)/$(BIN)
+test-editors: ## Test the editor plugins; needs a built boxvm. In real editors: plugins/vscode/test/editor.sh
+	cd plugins/vscode && npm test
+	cd plugins/jetbrains && ./gradlew --console=plain -q test -Pboxvm="$(BOXVM_TEST_BIN)"
 
 docs: ## Build the documentation into docs/book
 	mdbook build docs

@@ -186,6 +186,9 @@ pub struct Sandbox {
     /// Stop after this long without activity; 0 is never.
     #[serde(default)]
     pub idle_secs: Option<u64>,
+    /// Stop after a serious warning; see `watch.rs`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stop_on_alert: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub screen: bool,
     /// Names of the variables in `env` that are not from the image.
@@ -281,7 +284,9 @@ impl Sandbox {
     pub fn load(name: &str) -> Result<Sandbox> {
         let p = sandbox_dir(name)?.join("sandbox.json");
         let b = fs::read(&p).with_context(|| format!("no sandbox named {name:?}"))?;
-        serde_json::from_slice(&b).with_context(|| format!("parsing {}", p.display()))
+        let mut s: Sandbox = serde_json::from_slice(&b).with_context(|| format!("parsing {}", p.display()))?;
+        s.name = name.into(); // its directory decides, also if `rename` was interrupted
+        Ok(s)
     }
 
     pub fn idle(&self) -> u64 {

@@ -1,6 +1,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
-let info = {}, boxes = [], current = null, term = null, busy = new Set();
+let info = {}, boxes = [], current = null, splitting = false, watching = false, alerts = [], term = null, busy = new Set();
 // The remote machine whose sandboxes are shown; empty is where the server runs them.
 let place = sessionStorage.place || '', providers = [];
 
@@ -137,8 +137,8 @@ const short = (mib) => (mib % 1024 ? `${mib}M` : `${mib / 1024}G`);
 function showSize() {
   const b = box(), f = $('size');
   if (!b) return;
-  const now = { cpus: String(b.cpus), memory: short(b.memory_mib) };
-  for (const k of ['cpus', 'memory']) {
+  const now = { cpus: String(b.cpus), memory: short(b.memory_mib), disk: short(b.disk_mib) };
+  for (const k of Object.keys(now)) {
     const i = f.elements[k];
     if (f.dataset.name !== b.name || i.value === i.dataset.saved) i.value = now[k];
     i.dataset.saved = now[k];
@@ -146,7 +146,7 @@ function showSize() {
   f.dataset.name = b.name;
   const working = busy.has(b.name), on = b.status === 'running';
   const waits = on && started.name === b.name && (started.cpus !== b.cpus || started.memory !== b.memory_mib * 1048576);
-  $('size-save').disabled = working || !['cpus', 'memory'].some((k) => f.elements[k].value.trim() !== now[k]);
+  $('size-save').disabled = working || !Object.keys(now).some((k) => f.elements[k].value.trim() !== now[k]);
   $('size-restart').hidden = !waits;
   $('size-restart').disabled = working;
   $('size-note').textContent = waits ? `Still running with ${started.cpus} CPU and ${bytes(started.memory)}. A restart applies the new size and ends its programs.` : on ? 'A new size applies when the sandbox starts again.' : '';
@@ -164,16 +164,26 @@ function render() {
   $('list').replaceChildren(...boxes.map((b) => {
     const e = el('button', { onclick: () => select(b.name) },
       el('i', { className: b.status, title: b.status }), el('span', { textContent: b.name }), el('small', { textContent: b.image.replace('docker.io/library/', '') }));
+    const warned = alerts.filter((a) => a.sandbox === b.name).length;
+    if (warned) e.append(el('b', { className: 'count', textContent: warned, title: `${warned} warning${warned === 1 ? '' : 's'}` }));
     if (b.name === current) e.setAttribute('aria-current', 'true');
     return e;
   }));
   const b = box();
   $('empty').hidden = !!b || boxes.length > 0;
-  $('all').hidden = !!b || !boxes.length;
+  $('all').hidden = !!b || !boxes.length || splitting || watching;
+  $('watching').hidden = !watching || !boxes.length;
+  $('watch').hidden = !boxes.length;
+  $('watch').setAttribute('aria-current', String(watching));
+  renderAlerts();
+  $('split').hidden = !splitting || !boxes.length;
+  $('splits').hidden = !boxes.length;
+  $('splits').setAttribute('aria-current', String(splitting));
+  renderSplit();
   $('overview').hidden = !boxes.length;
   $('stop-all').disabled = !boxes.some((b) => b.status !== 'stopped' && !busy.has(b.name));
   $('delete-all').disabled = boxes.every((b) => busy.has(b.name));
-  $('overview').setAttribute('aria-current', String(!b));
+  $('overview').setAttribute('aria-current', String(!b && !splitting && !watching));
   if (b?.status !== 'running') $('usage').hidden = true;
   $('detail').hidden = !b;
   if (!b) return;
@@ -183,6 +193,14 @@ function render() {
   const on = b.status === 'running';
   $('toggle').textContent = busy.has(b.name) ? 'Working…' : on ? 'Stop' : 'Start';
   $('toggle').disabled = $('delete').disabled = busy.has(b.name);
+  $('rename').hidden = $('fork').hidden = $('size-disk').hidden = document.querySelector('.keeps').hidden = info.backend === 'kubernetes';
+  $('rename').disabled = on || busy.has(b.name);
+  $('rename').title = on ? 'Stop the sandbox first' : '';
+  $('fork').disabled = busy.has(b.name);
+  // Directories and plugins belong to the computer that runs this page's server.
+  for (const e of document.querySelectorAll('.here')) e.hidden = info.backend !== 'local' || !!place;
+  if ($('add-setting').kind.selectedOptions[0].hidden) $('add-setting').kind.value = 'ports';
+  showGiven(b);
   $('default').value = b.network.default;
   // Its value may be one that only the command line offers. An open menu stays as it is.
   if (document.activeElement !== $('idle')) {
@@ -200,9 +218,11 @@ function render() {
     return el('div', {}, el('code', { textContent: m.source + (m.target === m.source ? '' : ' → ' + m.target) }), notes.length ? ' ' : '', el('small', { textContent: notes.join(', ') }));
   }));
   const seen = view(b);
-  $('views').hidden = !on || !b.screen;
+  $('views').hidden = !on;
   for (const v of ['term', 'screen']) $(v).hidden = seen !== v;
-  for (const v of $('views').querySelectorAll('[data-view]')) v.setAttribute('aria-pressed', String(v.dataset.view === seen));
+  for (const v of $('views').querySelectorAll('[data-view]')) v.setAttribute('aria-pressed', String(v.dataset.view === seen)), v.hidden = !b.screen;
+  $('tmux').hidden = seen !== 'term';
+  $('tmux').setAttribute('aria-pressed', String(usesTmux(b.name)));
   $('screen-paste').hidden = $('screen-copy').hidden = seen !== 'screen';
   if (on && !busy.has(b.name)) {
     if (seen === 'screen') { if (!screenOf) openScreen(b.name); }
@@ -214,15 +234,19 @@ function render() {
   }
 }
 
-function select(name) {
-  if (name === current) return;
+function select(name, split = false, watch = false) {
+  if (name === current && split === splitting && watch === watching) return;
   closeTerminal();
+  splitting = split;
+  watching = watch;
   current = name;
   $('log').replaceChildren();
+  for (const k of ['jobs', 'snapshots', 'plugins', 'console']) $(k).replaceChildren();
   $('usage').hidden = true;
   render();
   loadLog();
   loadUsage().catch(toast);
+  loadMore().catch(toast);
 }
 
 const views = new Map(); // the view chosen for a sandbox with a screen
@@ -283,7 +307,24 @@ $('screen-paste').onclick = async () => {
     rfb.sendKey(0xffe3, 'ControlLeft', false);
   } catch (e) { toast(e); }
 };
-const socket = (kind, name) => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/${kind}/${encodeURIComponent(name)}${place && '?host=' + encodeURIComponent(place)}`;
+const socket = (kind, name, options = {}) => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/${kind}/${encodeURIComponent(name)}?${new URLSearchParams({ ...(place && { host: place }), ...options })}`;
+
+// Kept in the browser, so that a new visit comes back to the session.
+const tmuxKey = (name) => `tmux ${place} ${name}`;
+const usesTmux = (name) => localStorage.getItem(tmuxKey(name)) === 'on';
+$('tmux').onclick = () => {
+  if (!switchTmux(current, term)) return;
+  endTerminal();
+  render();
+};
+function switchTmux(name, t) {
+  const on = !usesTmux(name);
+  // A shell cannot move into tmux, so it ends. A tmux session goes on.
+  if (on && t?.used && t.ws.readyState === 1 && !confirm('This opens a new session in tmux. The shell that is open now ends, with what runs in it. Continue?')) return false;
+  if (on) localStorage.setItem(tmuxKey(name), 'on');
+  else localStorage.removeItem(tmuxKey(name));
+  return true;
+}
 
 function closeTerminal() {
   closeScreen();
@@ -294,6 +335,11 @@ function endTerminal() {
   if (!term) return;
   const t = term;
   term = null;
+  disconnect(t);
+}
+
+function disconnect(t) {
+  t.closed = true;
   t.watch.disconnect();
   t.ws.close();
   t.x.dispose();
@@ -301,28 +347,128 @@ function endTerminal() {
 
 function openTerminal(name) {
   $('term-note').textContent = '';
+  term = connect($('term'), name, () => { endTerminal(); render(); });
+}
+
+/** A terminal of a sandbox in this element. `again` is called for a new session after its end. */
+function connect(parent, name, again) {
   const x = new Terminal({ fontSize: 13, fontFamily: getComputedStyle(document.documentElement).getPropertyValue('--mono'), theme: { background: '#101413', foreground: '#dfe6e3' }, cursorBlink: true });
   const fit = new FitAddon.FitAddon();
   x.loadAddon(fit);
-  x.open($('term'));
+  x.open(parent);
   fit.fit();
-  const ws = new WebSocket(socket('ws', name));
+  const ws = new WebSocket(socket('ws', name, usesTmux(name) ? { tmux: 'true' } : {}));
   ws.binaryType = 'arraybuffer';
   const enc = new TextEncoder();
   const resize = () => ws.readyState === 1 && ws.send(`${x.rows},${x.cols}`);
   ws.onopen = () => { ws.send(sessionStorage.token || ''); resize(); x.focus(); };
   ws.onmessage = (m) => x.write(typeof m.data === 'string' ? m.data : new Uint8Array(m.data));
-  x.onData((d) => ws.readyState === 1 && ws.send(enc.encode(d)));
+  x.onData((d) => { me.used = true; if (ws.readyState === 1) ws.send(enc.encode(d)); });
   x.onResize(resize);
   const watch = new ResizeObserver(() => fit.fit());
-  watch.observe($('term'));
-  const me = (term = { x, ws, watch });
+  watch.observe(parent);
+  const me = { x, ws, watch };
   ws.onclose = () => {
-    if (term !== me) return;
+    if (me.closed) return;
     x.write('\r\n\x1b[2mSession ended. Press Enter for a new one.\x1b[0m');
-    x.onData((d) => { if (d === '\r' && term === me) { endTerminal(); render(); } });
+    x.onData((d) => { if (d === '\r' && !me.closed) again(); });
   };
+  return me;
 }
+
+// ---- Split view: terminals of several sandboxes ----
+const panes = new Map(); // name -> { node, screen, tmux, t }
+const splitKey = () => `split ${place}`;
+const splitNames = () => JSON.parse(sessionStorage.getItem(splitKey()) || '[]');
+
+function choose(name, on) {
+  sessionStorage.setItem(splitKey(), JSON.stringify([...splitNames().filter((n) => n !== name), ...(on ? [name] : [])]));
+  render();
+}
+
+function closePane(name) {
+  const p = panes.get(name);
+  panes.delete(name);
+  disconnect(p.t);
+  p.node.remove();
+}
+
+function openPane(name) {
+  const p = { screen: el('div', { className: 'screen' }) };
+  const start = () => { if (p.t) disconnect(p.t); p.t = connect(p.screen, name, start); };
+  p.tmux = el('button', { textContent: 'tmux', title: $('tmux').title, onclick: () => { if (switchTmux(name, p.t)) { start(); render(); } } });
+  p.node = el('div', { className: 'split-pane' }, el('header', {}, el('b', { textContent: name }), p.tmux,
+    el('button', { textContent: '×', title: `Close ${name}`, ariaLabel: `Close ${name}`, onclick: () => choose(name, false) })), p.screen);
+  panes.set(name, p);
+  $('split-panes').append(p.node); // before the terminal, which measures itself
+  start();
+}
+
+function renderSplit() {
+  const on = splitting ? boxes.filter((b) => b.status === 'running' && !busy.has(b.name)).map((b) => b.name) : [];
+  const show = splitNames().filter((n) => on.includes(n));
+  for (const n of [...panes.keys()]) if (!show.includes(n)) closePane(n);
+  if (!splitting) return;
+  // All at once, so that the terminals start with their final size.
+  $('split-panes').style.setProperty('--columns', Math.ceil(Math.sqrt(show.length)) || 1);
+  for (const n of show) if (!panes.has(n)) openPane(n);
+  for (const [n, p] of panes) p.tmux.setAttribute('aria-pressed', String(usesTmux(n)));
+  const focused = document.activeElement?.dataset?.split;
+  $('split-names').replaceChildren(...on.map((n) => {
+    const b = el('button', { textContent: n, onclick: () => choose(n, !show.includes(n)) });
+    b.setAttribute('aria-pressed', String(show.includes(n)));
+    b.dataset.split = n;
+    return b;
+  }));
+  if (focused) $('split-names').querySelector(`[data-split="${focused}"]`)?.focus();
+  $('split-note').textContent = !on.length ? 'No sandbox is running. Start one first.' : show.length ? '' : 'Choose the running sandboxes to show side by side.';
+  $('split-note').hidden = !$('split-note').textContent;
+}
+
+// ---- Warnings ----
+let alertsOf = null, alertsShown = ''; // the place they are from
+const alertKey = (a) => [a.sandbox, a.time, a.kind].join(' ');
+async function loadAlerts() {
+  const at = place, list = await api('/alerts');
+  if (at !== place) return;
+  const known = new Set(alerts.map(alertKey)), fresh = list.filter((a) => !known.has(alertKey(a)));
+  // Not for those that were there when the page was opened.
+  if (alertsOf === at && fresh.length) toast(`Warning: ${fresh.map((a) => `${a.sandbox} ${a.message}`).join('\n')}`);
+  [alerts, alertsOf] = [list, at];
+  render();
+}
+async function clearAlerts(names) {
+  try { await Promise.all(names.map((n) => api(`/sandboxes/${n}/alerts`, 'DELETE'))); } catch (e) { toast(e); }
+  await loadAlerts().catch(toast);
+}
+function renderAlerts() {
+  $('watch-count').textContent = alerts.length;
+  $('watch-count').hidden = !alerts.length;
+  document.title = alerts.length ? `(${alerts.length}) boxvm` : 'boxvm';
+  const now = JSON.stringify([alerts, current, watching, place, [...busy], boxes.map((b) => [b.name, b.status, b.stop_on_alert])]);
+  if (now === alertsShown) return; // or a button would vanish while it is pressed
+  alertsShown = now;
+  const row = (a, link) => {
+    const b = boxes.find((x) => x.name === a.sandbox);
+    return el('li', {}, el('span', { className: 'level' + (a.serious ? ' serious' : ''), textContent: a.serious ? 'Serious' : 'Note' }),
+      el('span', { className: 'what' }, (link ? a.sandbox + ' ' : '') + a.message, el('small', { textContent: new Date(a.time).toLocaleString() })),
+      ...(link && b ? [el('button', { textContent: 'Open', ariaLabel: `Open ${b.name}`, onclick: () => select(b.name) })] : []),
+      ...(link && b?.status === 'running' ? [el('button', { textContent: 'Stop', ariaLabel: `Stop ${b.name}`, className: 'danger', disabled: busy.has(b.name), onclick: () => act(b.name, () => api(`/sandboxes/${b.name}/stop`, 'POST')) })] : []));
+  };
+  const mine = alerts.filter((a) => a.sandbox === current);
+  $('alerts').hidden = !mine.length;
+  $('alert-rows').replaceChildren(...mine.slice(-20).reverse().map((a) => row(a, false)));
+  if (!watching) return;
+  const on = boxes.filter((b) => b.status === 'running').length;
+  $('watch-note').textContent = `${on} of ${boxes.length} running and watched. ` + (alerts.length ? '' : 'Nothing unusual so far.');
+  $('watch-clear').hidden = !alerts.length;
+  $('watch-rows').replaceChildren(...alerts.slice(-200).reverse().map((a) => row(a, true)));
+  $('watch-boxes').replaceChildren(...boxes.map((b) => el('tr', {}, el('td', {}, el('button', { textContent: b.name, onclick: () => select(b.name) })), el('td', { textContent: b.status }),
+    el('td', { textContent: alerts.filter((a) => a.sandbox === b.name).length || '' }),
+    el('td', {}, el('input', { type: 'checkbox', checked: b.stop_on_alert, ariaLabel: `Stop ${b.name} on a serious warning`, disabled: busy.has(b.name), onchange: (e) => act(b.name, () => api(`/sandboxes/${b.name}/watch`, 'POST', { stop: e.target.checked })) })))));
+}
+$('alerts-clear').onclick = () => clearAlerts([current]);
+$('watch-clear').onclick = () => clearAlerts([...new Set(alerts.map((a) => a.sandbox))].filter((n) => boxes.some((b) => b.name === n)));
 
 async function loadLog() {
   const name = current, at = place, b = box();
@@ -363,6 +509,7 @@ async function act(name, fn) {
   try { await fn(); } catch (e) { toast(e); }
   busy.delete(name);
   await refresh().catch(toast);
+  loadMore().catch(toast);
 }
 
 // Only what the dialog lists is changed, not what somebody creates in the meantime.
@@ -417,6 +564,8 @@ $('export').onclick = async () => {
   try { download(`${name}.toml`, 'application/toml', (await api(`/sandboxes/${name}/export`)).config); } catch (e) { toast(e); }
 };
 $('overview').onclick = () => select(null);
+$('watch').onclick = () => select(null, false, true);
+$('splits').onclick = () => select(null, true);
 $('toggle').onclick = () => {
   const b = box();
   act(b.name, () => api(`/sandboxes/${b.name}/${b.status === 'running' ? 'stop' : 'start'}`, 'POST'));
@@ -425,6 +574,146 @@ $('delete').onclick = () => {
   const name = current;
   if (confirm(`Delete ${name} and everything on its disk?`)) act(name, () => { closeTerminal(); return api(`/sandboxes/${name}`, 'DELETE'); });
 };
+
+// ---- Sections that are loaded while they are open ----
+const none = (textContent) => el('li', { className: 'none', textContent });
+const item = (text, note, ...buttons) => el('li', {}, el('code', { textContent: text }, el('small', { textContent: note })), ...buttons.filter(Boolean));
+const button = (textContent, onclick, label) => el('button', { type: 'button', textContent, onclick, ariaLabel: `${textContent}: ${label}` });
+// Both need the sandbox to stand still. True if it may be stopped for that, undefined to give up.
+const mayRestart = (what) => box().status === 'stopped' ? false : confirm(`${what} stops ${current}, which ends its programs, and starts it again. Go on?`) || undefined;
+
+const more = {
+  async jobs(b, path) {
+    if (info.backend === 'kubernetes' && b.status !== 'running') return () => $('jobs').replaceChildren(none('Start the sandbox to see its jobs'));
+    const all = await api(path + '/jobs');
+    return () => $('jobs').replaceChildren(...(all.length ? all.reverse().map((j) => item(j.command[0] === 'sh' && j.command[1] === '-c' ? j.command[2] : j.command.join(' '),
+      [j.state === 'exited' ? `exited with ${j.code}` : j.state, new Date(j.started).toLocaleString()].join(' · '),
+      button('Output', () => showJob(b.name, j.id).catch(toast), `job ${j.id}`),
+      j.state === 'running' && button('Stop', () => api(`${path}/jobs/${j.id}`, 'DELETE').then(loadMore).catch(toast), `job ${j.id}`))) : [none('None')]));
+  },
+  async snapshots(b, path) {
+    if (info.backend === 'kubernetes') return () => {};
+    const all = await api(path + '/snapshots');
+    return () => $('snapshots').replaceChildren(...(all.length ? all.map((s) => item(s.name, `${new Date(s.created).toLocaleString()} · ${bytes(s.disk_bytes)}`,
+      button('Restore', () => {
+        if (!confirm(`Replace the disk of ${b.name} with ${s.name}? What it has now is lost.`)) return;
+        const restart = mayRestart('Restoring');
+        if (restart !== undefined) act(b.name, () => api(`${path}/snapshots/${s.name}/restore`, 'POST', { restart }));
+      }, s.name),
+      button('Delete', () => { if (confirm(`Delete the snapshot ${s.name}?`)) api(`${path}/snapshots/${s.name}`, 'DELETE').then(loadMore).catch(toast); }, s.name))) : [none('None')]));
+  },
+  async plugins(b, path) {
+    if (info.backend !== 'local' || place) return () => {};
+    const all = await api('/plugins');
+    return () => $('plugins').replaceChildren(...(all.length ? all.map((p) => el('label', {},
+      el('input', { type: 'checkbox', checked: b.mcp.includes(p.name), disabled: !!p.error && !b.mcp.includes(p.name), onchange: (e) => act(b.name, () => api(path + '/mcps', 'POST', { action: e.target.checked ? 'allow' : 'remove', plugins: [p.name] })) }),
+      el('code', { textContent: p.name }, el('small', { textContent: ' ' + (p.error || p.tools.join(', ') || 'no tools allowed') })))) : [el('span', { className: 'none', textContent: 'You have none. The manual says how to add one.' })]));
+  },
+  async console(b, path) {
+    if (info.backend === 'kubernetes' && b.status !== 'running') return () => {};
+    const { log } = await api(path + '/console');
+    return () => { $('console').textContent = log.slice(-20000) || 'None'; };
+  },
+};
+async function loadMore() {
+  const b = box(), at = place;
+  if (!b) return;
+  await Promise.all([...document.querySelectorAll('[data-more]')].filter((d) => d.open && !d.hidden && more[d.dataset.more]).map(async (d) => {
+    const show = await more[d.dataset.more](b, `/sandboxes/${b.name}`);
+    // Not under the pointer or the keyboard of somebody who is about to press a button.
+    if (current === b.name && at === place && !(d.contains(document.activeElement) && document.activeElement.closest('.items, #plugins'))) show();
+  }));
+}
+for (const d of document.querySelectorAll('[data-more]')) d.ontoggle = () => loadMore().catch(toast);
+
+let givenShown = '';
+function showGiven(b) {
+  const now = JSON.stringify([b.name, b.ports, b.env, b.mounts, place]);
+  if (now === givenShown) return; // or a button would vanish while it is pressed
+  givenShown = now;
+  const change = (body) => () => act(b.name, () => api(`/sandboxes/${b.name}/settings`, 'POST', body));
+  const rows = [
+    ...b.ports.map((p) => item(`${p.host} → ${p.guest}`, 'Port', button('Remove', change({ unpublish: [p.host] }), `port ${p.host}`))),
+    ...(b.env || []).map((k) => item(k, 'Variable', button('Remove', change({ unset_env: [k] }), k))),
+    ...b.mounts.map((m) => item(m.target, 'Directory', !place && info.backend === 'local' && button('Remove', change({ unmount: [m.target] }), m.target))),
+  ];
+  $('given').replaceChildren(...(rows.length ? rows : [none('None')]));
+}
+const HINTS = { ports: '8080:80', env: 'NAME=value', mounts: '/home/me/data:/data:ro' };
+$('add-setting').kind.onchange = (e) => { $('add-setting').value.placeholder = HINTS[e.target.value]; };
+$('add-setting').value.placeholder = HINTS.ports;
+$('add-setting').onsubmit = (e) => {
+  e.preventDefault();
+  const f = e.target.elements, v = f.value.value.trim(), name = current, i = v.indexOf('=');
+  if (f.kind.value === 'env' && i < 1) return toast('Write a variable as NAME=value');
+  const body = f.kind.value === 'env' ? { env: { [v.slice(0, i)]: v.slice(i + 1) } } : { [f.kind.value]: [v] };
+  act(name, async () => { await api(`/sandboxes/${name}/settings`, 'POST', body); f.value.value = ''; });
+};
+
+async function showJob(name, id) {
+  const { log } = await api(`/sandboxes/${name}/jobs/${id}/log`);
+  $('job-title').textContent = `Output of job ${id} in ${name}`;
+  // Without the codes for colors and the like.
+  $('job-text').textContent = log.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').slice(-200000) || 'Nothing yet';
+  $('job-log').showModal();
+  $('job-text').scrollTop = $('job-text').scrollHeight;
+}
+$('job-close').onclick = () => $('job-log').close();
+$('add-job').onsubmit = (e) => {
+  e.preventDefault();
+  const f = e.target.elements, name = current;
+  act(name, async () => { await api(`/sandboxes/${name}/jobs`, 'POST', { command: ['sh', '-c', f.command.value] }); f.command.value = ''; });
+};
+$('add-snapshot').onsubmit = (e) => {
+  e.preventDefault();
+  const f = e.target.elements, name = current, restart = mayRestart('Saving the disk');
+  if (restart !== undefined) act(name, async () => { await api(`/sandboxes/${name}/snapshots`, 'POST', { name: f.name.value.trim(), restart }); f.name.value = ''; });
+};
+const raw = (path, options = {}) => fetch('/api' + path, { ...options, headers: { Authorization: 'Bearer ' + (sessionStorage.token || ''), ...(place && { 'X-Boxvm-Host': place }) } })
+  .then(async (r) => { if (!r.ok) throw new Error(await r.json().then((j) => j.error, () => r.statusText)); return r; });
+$('get-file').onsubmit = async (e) => {
+  e.preventDefault();
+  const path = e.target.elements.path.value.trim(), b = e.submitter;
+  b.disabled = true;
+  try {
+    const r = await raw(`/sandboxes/${current}/archive?path=${encodeURIComponent(path)}`);
+    download(`${path.split('/').filter(Boolean).pop() || 'root'}.tar`, 'application/x-tar', await r.blob());
+  } catch (err) { toast(err); }
+  b.disabled = false;
+};
+$('put-file').onsubmit = async (e) => {
+  e.preventDefault();
+  const f = e.target, name = current, dir = f.path.value.trim().replace(/\/+$/, ''), b = e.submitter;
+  b.disabled = true;
+  try {
+    for (const file of f.file.files) await raw(`/sandboxes/${name}/files?path=${encodeURIComponent(`${dir}/${file.name}`)}`, { method: 'PUT', body: file });
+    toast(`Uploaded to ${name}`);
+    f.file.value = '';
+  } catch (err) { toast(err); }
+  b.disabled = false;
+};
+const askName = (question, given) => {
+  const n = prompt(question, given)?.trim();
+  if (n && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/.test(n)) return toast('Use up to 40 letters, digits, - or _');
+  return n;
+};
+$('fork').onclick = () => {
+  const name = current, to = askName(`Copy ${name} with its disk and settings, but without its ports. Name of the copy:`, `${name}-copy`.slice(0, 40));
+  if (!to) return;
+  const restart = mayRestart('Copying');
+  if (restart !== undefined) act(name, () => api(`/sandboxes/${name}/fork`, 'POST', { name: to, restart }));
+};
+$('rename').onclick = () => {
+  const name = current, to = askName(`New name of ${name}:`, name);
+  if (to && to !== name) act(name, async () => { await api(`/sandboxes/${name}/rename`, 'POST', { name: to }); await refresh(); if (!current) select(to); });
+};
+$('prune').onclick = async () => {
+  if (!confirm('Delete the image disks that no sandbox uses? boxvm makes them again when it needs them.')) return;
+  $('prune').disabled = true;
+  try { const n = (await api('/prune', 'POST')).removed.length; toast(n ? `Deleted ${n} image disk${n === 1 ? '' : 's'}` : 'All image disks are in use'); } catch (e) { toast(e); }
+  $('prune').disabled = false;
+};
+
 // Ways to reach a sandbox from outside this page: [title, note, text].
 function snippets(b) {
   const k8s = info.backend === 'kubernetes', n = b.name;
@@ -494,7 +783,7 @@ $('size').oninput = showSize;
 $('size').onsubmit = (e) => {
   e.preventDefault();
   const f = e.target.elements;
-  act(current, () => api(`/sandboxes/${current}/resize`, 'POST', { cpus: +f.cpus.value, memory: f.memory.value.trim() }));
+  act(current, () => api(`/sandboxes/${current}/resize`, 'POST', { cpus: +f.cpus.value, memory: f.memory.value.trim(), ...(f.disk.value !== f.disk.dataset.saved && { disk: f.disk.value.trim() }) }));
 };
 $('size-restart').onclick = () => {
   const b = box();
@@ -630,8 +919,10 @@ async function boot() {
     $('presets').replaceChildren(...info.presets.map((p) => el('option', { value: p.name, label: p.hosts.join(', ') })));
     $('template').replaceChildren(el('option', { value: '', textContent: 'None' }), ...info.profiles.map((p) => el('option', { value: p.name, textContent: p.name })));
     showTemplate();
+    $('prune').hidden = info.backend === 'kubernetes';
     for (const e of document.querySelectorAll('.local')) e.hidden = info.backend !== 'local';
     await refresh();
+    loadAlerts().catch(toast);
     if (!current && boxes.length) select((boxes.find((b) => b.status === 'running') || boxes[0]).name);
   } catch (e) {
     if ($('login').open) return;
@@ -641,4 +932,4 @@ async function boot() {
   }
 }
 boot();
-setInterval(() => { if (!document.hidden && !$('login').open && info.backend) refresh().then(() => Promise.all([loadLog(), loadUsage()])).catch(() => {}); }, 3000);
+setInterval(() => { if (!document.hidden && !$('login').open && info.backend) refresh().then(() => Promise.all([loadLog(), loadUsage(), loadMore(), loadAlerts()])).catch(() => {}); }, 3000);

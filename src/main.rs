@@ -7,6 +7,7 @@ mod config;
 mod daemon;
 mod host;
 mod k8s;
+mod manage;
 mod mcp;
 mod ops;
 mod place;
@@ -17,8 +18,10 @@ mod profile;
 mod proto;
 mod serve;
 mod setup;
+mod tmux;
 mod tui;
 mod vmm;
+mod watch;
 
 use anyhow::{bail, Context, Result};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
@@ -82,11 +85,55 @@ enum Cmd {
         /// KEY=VALUE, or KEY to copy it from this environment
         #[arg(short, long)]
         env: Vec<String>,
+        /// Run it in the background, print its number and return; see `boxvm jobs`
+        #[arg(short, long)]
+        detach: bool,
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
+    /// List what runs in the background, started with `exec --detach`
+    Jobs {
+        name: String,
+        #[command(subcommand)]
+        cmd: Option<JobsCmd>,
+    },
+    /// Copy a sandbox with its disk and settings, except published ports. Does not start it
+    Fork {
+        source: String,
+        name: String,
+        /// Copy this snapshot instead of the present disk
+        #[arg(long, value_name = "SNAPSHOT")]
+        snapshot: Option<String>,
+        /// If it is running, stop it for that and start it again, which ends its programs
+        #[arg(long)]
+        restart: bool,
+    },
+    /// Save the disk of a sandbox, or go back to a saved one
+    Snapshot {
+        name: String,
+        #[command(subcommand)]
+        cmd: Option<SnapshotCmd>,
+    },
+    /// Give a stopped sandbox another name
+    Rename { name: String, new: String },
+    /// Change ports, shared directories and variables. All but variables apply at the next start
+    Set {
+        name: String,
+        #[command(flatten)]
+        change: Change,
+    },
     /// Open a shell in a sandbox, starting it if needed
-    Shell { name: String },
+    Shell {
+        name: String,
+        /// Use tmux, installing it if needed: the session goes on when you leave, and this comes back to it
+        #[arg(long)]
+        tmux: bool,
+    },
+    /// Open shells of several sandboxes side by side in tmux, or come back to them
+    Tmux {
+        /// [default: all that are running]
+        names: Vec<String>,
+    },
     /// Run Claude Code on the current directory in a sandbox, creating it if needed
     #[command(after_help = "Arguments for Claude Code go after `--`, such as: boxvm claude -- --continue\nA new sandbox uses the profile `claude`. With --k8s or --host it gets a copy of the directory.")]
     Claude {
@@ -125,11 +172,14 @@ enum Cmd {
         /// Such as 30m or 2h, or `never`
         time: Option<String>,
     },
-    /// Change the CPUs and memory of a sandbox. Applies when it starts the next time
+    /// Change the CPUs, memory and disk of a sandbox. Applies when it starts the next time
     Resize {
         name: String,
-        #[arg(long, required_unless_present = "memory")]
+        #[arg(long, required_unless_present_any = ["memory", "disk"])]
         cpus: Option<u32>,
+        /// Disk size limit, e.g. 40G. It can only grow
+        #[arg(long)]
+        disk: Option<String>,
         /// Memory limit, e.g. 4G
         #[arg(short, long)]
         memory: Option<String>,
@@ -166,6 +216,8 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Show warnings about unusual behavior, such as many refused connections or a large upload
+    Watch(watch::Args),
     /// Manage sandboxes in a full-screen terminal interface
     Tui,
     /// Serve the web UI and HTTP API
@@ -203,6 +255,9 @@ enum Cmd {
         /// Ask the server of this plugin which tools it has
         #[arg(long, value_name = "PLUGIN", conflicts_with = "name")]
         tools: Option<String>,
+        /// For the list of plugins
+        #[arg(long, conflicts_with_all = ["name", "tools"])]
+        json: bool,
         #[command(subcommand)]
         cmd: Option<McpsCmd>,
     },
@@ -245,6 +300,89 @@ enum Cmd {
     Mkfs { tree: PathBuf, out: PathBuf },
     #[command(name = "__initrd", hide = true)]
     Initrd { dir: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum JobsCmd {
+    Ls {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print what a job wrote, at least the last 8 MiB
+    Logs {
+        id: u64,
+        /// Go on until it ends
+        #[arg(short, long)]
+        follow: bool,
+    },
+    /// End a job
+    Stop { id: u64 },
+}
+
+#[derive(Subcommand)]
+enum SnapshotCmd {
+    Ls {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Save the disk under this name. The sandbox must be stopped
+    Create {
+        #[arg(value_name = "SNAPSHOT")]
+        tag: String,
+        /// If it is running, stop it for that and start it again, which ends its programs
+        #[arg(long)]
+        restart: bool,
+    },
+    /// Replace the disk with a saved one. What it has now is lost; settings stay as they are
+    Restore {
+        #[arg(value_name = "SNAPSHOT")]
+        tag: String,
+        /// If it is running, stop it for that and start it again, which ends its programs
+        #[arg(long)]
+        restart: bool,
+    },
+    /// Delete a snapshot
+    Rm {
+        #[arg(value_name = "SNAPSHOT")]
+        tag: String,
+    },
+}
+
+#[derive(Args)]
+struct Change {
+    /// Publish a guest port: [bind-address:]host-port[:guest-port]
+    #[arg(short, long = "publish", value_name = "PORT")]
+    ports: Vec<String>,
+    /// Stop publishing this host port
+    #[arg(long, value_name = "HOST-PORT")]
+    unpublish: Vec<u16>,
+    /// Share a directory: host-dir[:guest-dir][:ro]
+    #[arg(short = 'v', long = "mount", value_name = "MOUNT")]
+    mounts: Vec<String>,
+    /// Stop sharing the directory at this path in the sandbox
+    #[arg(long, value_name = "GUEST-DIR")]
+    unmount: Vec<String>,
+    /// Make a path inside a directory of --mount appear empty
+    #[arg(long, value_name = "PATH")]
+    hide: Vec<String>,
+    /// Make a path inside a directory of --mount read-only
+    #[arg(long, value_name = "PATH")]
+    protect: Vec<String>,
+    /// KEY=VALUE, or KEY to copy it from this environment. For commands from now on
+    #[arg(short, long)]
+    env: Vec<String>,
+    /// Remove a variable that was set with -e
+    #[arg(long, value_name = "KEY")]
+    unset_env: Vec<String>,
+    /// If it is running, stop it and start it again, which ends its programs
+    #[arg(long)]
+    restart: bool,
+}
+
+impl Change {
+    fn is_empty(&self) -> bool {
+        [&self.ports, &self.mounts, &self.unmount, &self.hide, &self.protect, &self.env, &self.unset_env].iter().all(|l| l.is_empty()) && self.unpublish.is_empty()
+    }
 }
 
 #[derive(Subcommand)]
@@ -518,14 +656,24 @@ fn real_main() -> Result<i32> {
             })?;
             return be.exec(&name, tty, ExecArgs { command, ..Default::default() });
         }
-        Cmd::Exec { name, user, workdir, env, command } => {
+        Cmd::Exec { name, user, workdir, env, detach, command } => {
             be.start(&name)?;
+            if detach {
+                return be.detach(&name, ExecArgs { user, workdir, env: parse_env(&env)?, command });
+            }
             return be.exec(&name, client::interactive(), ExecArgs { user, workdir, env: parse_env(&env)?, command });
         }
-        Cmd::Shell { name } => {
+        Cmd::Shell { name, tmux } => {
             be.start(&name)?;
-            return be.exec(&name, client::interactive(), ExecArgs::default());
+            let command = if tmux { code::tmux(&be, &name)? } else { vec![] };
+            return be.exec(&name, client::interactive(), ExecArgs { command, ..Default::default() });
         }
+        Cmd::Jobs { name, cmd } => return manage::jobs(&be, &name, cmd.unwrap_or(JobsCmd::Ls { json: false })),
+        Cmd::Fork { source, name, snapshot, restart } => return manage::fork(&be, &source, &name, snapshot, restart),
+        Cmd::Snapshot { name, cmd } => return manage::snapshot(&be, &name, cmd.unwrap_or(SnapshotCmd::Ls { json: false })),
+        Cmd::Rename { name, new } => return manage::rename(&be, &name, &new),
+        Cmd::Set { name, change } => manage::set(&be, &name, change)?,
+        Cmd::Tmux { names } => return tmux::main(&be, names),
         Cmd::Claude { name, opts, args } => return claude::main(&be, name, opts, args),
         Cmd::Code { name, editor, opts } => return code::main(&be, name, editor, opts),
         Cmd::Ssh { host } => return code::proxy(&be, &host),
@@ -535,7 +683,7 @@ fn real_main() -> Result<i32> {
             each(&names, |n| be.stop(n))?;
         }
         Cmd::Idle { name, time } => idle(&be, &name, time)?,
-        Cmd::Resize { name, cpus, memory, restart } => resize(&be, &name, cpus, memory, restart)?,
+        Cmd::Resize { name, cpus, memory, disk, restart } => resize(&be, &name, cpus, memory, disk, restart)?,
         Cmd::Rm { all: true, yes, .. } => {
             let names: Vec<_> = sandboxes(&be)?.into_iter().map(|(s, _)| s.name).collect();
             if names.is_empty() {
@@ -557,10 +705,11 @@ fn real_main() -> Result<i32> {
         }
         Cmd::Ls { json } => ls(&be, json)?,
         Cmd::Stats { names, json } => stats(&be, names, json)?,
+        Cmd::Watch(a) => return watch::main(&be, a),
         Cmd::Inspect { name } => println!("{}", serde_json::to_string_pretty(&be.load(&name)?)?),
         Cmd::Settings { name, with_env } => print!("{}", config::export(&be.load(&name)?, with_env)?),
         Cmd::Net { name, cmd } => return net(&be, &name, cmd),
-        Cmd::Mcps { name, tools, cmd } => mcps(&be, name, tools, cmd)?,
+        Cmd::Mcps { name, tools, json, cmd } => mcps(&be, name, tools, json, cmd)?,
         Cmd::Cp { source, target } => return cp(&be, &source, &target),
         Cmd::Profile { cmd } => match cmd.unwrap_or(ProfileCmd::Ls) {
             ProfileCmd::Ls => profile::list()?,
@@ -577,7 +726,11 @@ fn real_main() -> Result<i32> {
         Cmd::Setup => {
             setup::boot_files(true)?;
         }
-        Cmd::Prune => prune()?,
+        Cmd::Prune => match &be.0 {
+            None => prune()?,
+            Some(Place::K8s(_)) => bail!("there are no image disks to delete on Kubernetes"),
+            Some(p) => return p.exec_wait("", false, &["prune".into()]),
+        },
     }
     Ok(0)
 }
@@ -740,6 +893,17 @@ impl Backend {
             }
         }
     }
+    fn detach(&self, name: &str, a: ExecArgs) -> Result<i32> {
+        if let Some(k) = &self.0 {
+            let mut args = pod_exec_args(name, a);
+            args.insert(1, "--detach".into());
+            return k.exec_wait(name, false, &args);
+        }
+        let sb = Sandbox::load(name)?;
+        let spec = ExecSpec { argv: a.command, env: [sb.env, a.env].concat(), cwd: a.workdir.or(sb.workdir), user: a.user.or(sb.user), ..Default::default() };
+        println!("{}", client::ask::<proto::Job>(name, &proto::Ctl::Job { spec })?.id);
+        Ok(0)
+    }
     fn exec(&self, name: &str, tty: bool, a: ExecArgs) -> Result<i32> {
         if let Some(k) = &self.0 {
             return k.exec_wait(name, tty, &pod_exec_args(name, a));
@@ -880,10 +1044,7 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
         }
     }
     if !mounts.is_empty() {
-        config::guard_state(&mut mounts, &config::data_dir()?.canonicalize()?)?;
-        // Whoever changes these files decides where your logins are sent. It has to
-        // exist, or the sandbox could create it.
-        config::guard_state(&mut mounts, &config::private_dir(profile::config_dir()?)?.canonicalize()?)?;
+        guard_mounts(&mut mounts)?;
     }
 
     let mut mcp = file.mcp;
@@ -932,12 +1093,21 @@ fn define(name: &str, o: Create, given: Option<(config::FileConfig, PathBuf)>, r
         mounts,
         ports,
         idle_secs: o.idle_timeout.or(file.idle_timeout).map(|t| config::parse_idle(&t)).transpose()?,
+        stop_on_alert: false,
         screen: file.screen,
         own_env,
         clone: repo,
         mcp,
         network,
     })
+}
+
+/// Neither the state nor the settings of boxvm may be seen in a sandbox.
+fn guard_mounts(mounts: &mut [Mount]) -> Result<()> {
+    config::guard_state(mounts, &config::data_dir()?.canonicalize()?)?;
+    // Whoever changes these files decides where your logins are sent. It has to
+    // exist, or the sandbox could create it.
+    config::guard_state(mounts, &config::private_dir(profile::config_dir()?)?.canonicalize()?)
 }
 
 fn host_cpus() -> Result<u32> {
@@ -1027,7 +1197,8 @@ fn ls(be: &Backend, json: bool) -> Result<()> {
         // No environment variables here: they may hold secrets.
         let v: Vec<_> = all.iter().map(|(s, st)| serde_json::json!({
             "name": s.name, "status": st, "image": s.image, "cpus": s.cpus, "memory_mib": s.memory_mib, "disk_mib": s.disk_mib,
-            "mounts": s.mounts, "ports": s.ports, "network": s.network, "idle_timeout": config::show_idle(s.idle()), "screen": s.screen,
+            "mounts": s.mounts, "ports": s.ports, "network": s.network, "idle_timeout": config::show_idle(s.idle()), "screen": s.screen, "mcp": s.mcp, "stop_on_alert": s.stop_on_alert,
+            "env": s.own_env, // only the names
         })).collect();
         println!("{}", serde_json::to_string(&v)?);
         return Ok(());
@@ -1133,17 +1304,28 @@ fn idle(be: &Backend, name: &str, time: Option<String>) -> Result<()> {
     })
 }
 
-fn resize(be: &Backend, name: &str, cpus: Option<u32>, memory: Option<String>, restart: bool) -> Result<()> {
+fn resize(be: &Backend, name: &str, cpus: Option<u32>, memory: Option<String>, disk: Option<String>, restart: bool) -> Result<()> {
     let cpus = cpus.map(|n| check_cpus(n, be.0.is_some())).transpose()?;
     let memory = memory.map(|m| check_memory(&m)).transpose()?;
+    let disk = disk.map(|d| config::parse_size_mib(&d)).transpose()?;
+    if disk.is_some() && be.0.as_ref().is_some_and(|p| p.is_k8s()) {
+        bail!("on Kubernetes, the size of the disk is fixed");
+    }
     let mut args = vec![];
     // A running pod keeps its size; the next one is made from the definition.
     if !be.0.as_ref().is_some_and(|p| p.is_k8s()) {
         args = vec!["resize".to_string(), name.into()];
         args.extend(cpus.map(|n| format!("--cpus={n}")));
         args.extend(memory.map(|m| format!("--memory={m}M")));
+        args.extend(disk.map(|m| format!("--disk={m}M")));
     }
     be.edit(name, &args, |sb| {
+        if let Some(d) = disk {
+            if d < sb.disk_mib {
+                bail!("the disk has {}M and can only grow", sb.disk_mib);
+            }
+            sb.disk_mib = d; // the daemon grows the file
+        }
         sb.cpus = cpus.unwrap_or(sb.cpus);
         sb.memory_mib = memory.unwrap_or(sb.memory_mib);
         Ok(())
@@ -1195,7 +1377,7 @@ fn net(be: &Backend, name: &str, cmd: Option<NetCmd>) -> Result<i32> {
     Ok(0)
 }
 
-fn mcps(be: &Backend, name: Option<String>, tools: Option<String>, cmd: Option<McpsCmd>) -> Result<()> {
+fn mcps(be: &Backend, name: Option<String>, tools: Option<String>, json: bool, cmd: Option<McpsCmd>) -> Result<()> {
     if let Some(p) = tools {
         return gateway::list_tools(&p);
     }
@@ -1203,7 +1385,7 @@ fn mcps(be: &Backend, name: Option<String>, tools: Option<String>, cmd: Option<M
         if cmd.is_some() {
             bail!("which sandbox? Use: boxvm mcps SANDBOX allow|remove|log");
         }
-        return gateway::list();
+        return gateway::list(json);
     };
     if be.0.is_some() {
         bail!("MCP plugins only work for sandboxes on this machine");

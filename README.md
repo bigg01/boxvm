@@ -36,7 +36,7 @@ $ boxvm run -i python:3.13 -a @pypi -v . -- sh -c 'pip install -q requests && py
 
 - The command line, a [web UI](docs/src/web.md) or a [terminal UI](docs/src/tui.md).
 - [Claude Code, Codex and OpenCode](docs/src/agents.md), as a plugin or MCP server.
-- [VS Code, VSCodium and JetBrains IDEs](docs/src/editors.md). It reads `devcontainer.json`.
+- [VS Code, VSCodium and JetBrains IDEs](docs/src/editors.md), with plugins to start sandboxes from the editor. It reads `devcontainer.json`.
 - [Python and TypeScript](docs/src/sdk.md), with adapters for agent frameworks.
 
 **Run it on**
@@ -137,7 +137,7 @@ To release, set the version in `Cargo.toml`, `sdk/python/pyproject.toml`,
 commit, and push a matching tag:
 
 ```console
-$ git tag v0.7.0 && git push origin v0.7.0
+$ git tag v0.8.0 && git push origin v0.8.0
 ```
 
 GitHub Actions then runs the checks and publishes the Linux binary, both SDKs and

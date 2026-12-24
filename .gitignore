@@ -13,3 +13,8 @@ __pycache__/
 .terraform/
 *.tfstate*
 *.tfvars
+/dist
+/plugins/vscode/*.vsix
+/plugins/jetbrains/build
+/plugins/jetbrains/.gradle
+/plugins/jetbrains/.intellijPlatform

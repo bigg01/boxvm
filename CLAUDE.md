@@ -13,7 +13,7 @@ make build                          # static musl release binary; tests/*.sh use
 make check                          # lint, unit, e2e, cloud plugins and docs in parallel
 make lint                           # clippy, warnings are errors
 cargo test policy::                 # one module's unit tests, or give a test name
-cargo build --release && tests/e2e.sh net mcp    # only some scenarios: basic files net life mcp web code profile claude idle clone export all mcps
+cargo build --release && tests/e2e.sh net mcp    # only some scenarios: basic files net life mcp web split code profile claude idle clone export all mcps copy set jobs watch
 make test-sdk PYTHON=/path/to/venv/bin/python    # both SDKs against real VMs
 make test-examples                  # or: tests/examples.sh go java
 make test-remote                    # remote machines, in a nested VM; tests/remote.sh providers needs no VM
@@ -40,7 +40,13 @@ One static binary plays every role: CLI, per-sandbox host daemon (`__daemon`), g
 
 **Programmatic access.** `serve.rs` (web UI, HTTP API) and `mcp.rs` go through `ops.rs`, which runs the CLI as a subprocess. That is what makes local and Kubernetes behave the same, so a new operation belongs in the CLI first. Both SDKs in `sdk/` are clients of the HTTP API; by default they start a private `boxvm serve --until-stdin-closes`.
 
+**Copies and jobs.** `manage.rs` has `fork`, `snapshot`, `rename`, `set` and `jobs`. Disks are copied as files while holding the lock of the daemon, never opened by a tool on the host outside of a jail. Restoring brings back the disk and never the settings, or removed rules would return. A job is a session that the daemon itself holds (`start_job` in `daemon.rs`), with its output in `jobs/` on the host.
+
+**Warnings.** `watch.rs` has the limits and `boxvm watch`; the daemon feeds it with refused connections, refused tools and usage, and stops the sandbox if `stop_on_alert` is set. Only measure on the host, and escape names from the guest.
+
 **Editors.** `code.rs` installs sshd in the guest and writes an ssh config whose ProxyCommand is the hidden `boxvm __ssh`, so no port is opened. In a cluster that command runs inside the pod, so the runner image must be as new as the CLI. Under WSL it also writes the Windows-side config. `tui.rs` runs the CLI for everything, like `ops.rs`.
+
+The editor plugins in `plugins/vscode` (plain JavaScript, no build step) and `plugins/jetbrains` (Java) only run the CLI and read `ls --json`, `profile ls` and the last two lines of `code --editor none`. The path of the program is a setting that neither a project nor a remote window can change. `make test-editors` tests both.
 
 **Settings.** `define()` in `main.rs` layers profile (`profile.rs`, `profiles/*.toml`), then `boxvm.toml` or a converted `devcontainer.json`, then options.
 
@@ -67,4 +73,5 @@ One static binary plays every role: CLI, per-sandbox host daemon (`__daemon`), g
 - `deploy/browser` is the image of the `browser` profile; `make image-browser && tests/browser.sh`. With `screen = true`, the web UI runs `boxvm-screen` in the guest and shows its VNC with `web/vendor/novnc.js` (noVNC `core/rfb.js`, bundled by esbuild as an ES module). Never give the guest access to the clipboard without a click.
 - The two SDKs have the same API and the same tools; change both, and `docs/src/sdk.md`.
 - `docs/src/examples.md` includes code by `ANCHOR` comments in the examples.
+- `nameFor` and `validName` in both editor plugins repeat `name_for` and `valid_name`. Their versions are their own.
 - Plugin versions in `plugins/boxvm/.claude-plugin` and `.codex-plugin` match each other, independent of `Cargo.toml`. The release tag must match `Cargo.toml` and both SDKs, and `deploy/k8s.yaml` names the image version twice.

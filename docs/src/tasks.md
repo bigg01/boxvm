@@ -196,6 +196,8 @@ We tested only `--network host`.
 
 ## Save and restore files
 
+To save the whole disk, use a [snapshot](manage.md#snapshots-and-copies).
+
 `exec` passes standard input and output through, so `tar` makes a good backup:
 
 ```console

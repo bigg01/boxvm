@@ -68,6 +68,33 @@ pub enum Ctl {
     Stop,
     /// Answered with one `Stats`.
     Stats,
+    /// Run without anyone waiting for it. Answered with a `Job`.
+    Job { spec: ExecSpec },
+    /// Answered with `()` when it has ended.
+    StopJob { id: u64 },
+}
+
+/// A command that runs in the background; stored as `jobs/ID.json`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct Job {
+    pub id: u64,
+    pub command: Vec<String>,
+    pub state: JobState,
+    pub code: Option<i32>,
+    pub started: String,
+    pub ended: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Running,
+    Exited,
+    /// By you, or because the sandbox stopped.
+    Stopped,
+    /// It could not be started.
+    Failed,
 }
 
 /// What a VM uses, measured on the host.

@@ -48,12 +48,12 @@ spec:
       securityContext: { runAsUser: 1000, runAsGroup: 1000, runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: web
-          image: localhost/boxvm:0.7.0 # keep in step with BOXVM_RUNNER_IMAGE
+          image: localhost/boxvm:0.8.0 # keep in step with BOXVM_RUNNER_IMAGE
           command: [boxvm, serve, --listen=0.0.0.0:7777]
           env:
             - { name: BOXVM_K8S, value: "true" }
             - { name: BOXVM_NAMESPACE, value: boxvm }
-            - { name: BOXVM_RUNNER_IMAGE, value: "localhost/boxvm:0.7.0" }
+            - { name: BOXVM_RUNNER_IMAGE, value: "localhost/boxvm:0.8.0" }
             - { name: BOXVM_TOKEN, valueFrom: { secretKeyRef: { name: boxvm-web, key: token } } }
             - { name: HOME, value: /tmp }
           ports: [{ containerPort: 7777 }]

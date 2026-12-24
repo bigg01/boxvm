@@ -3,7 +3,8 @@
 
 use crate::config::{private_dir, runtime_dir, sandbox_dir, Port, Sandbox};
 use crate::policy::{self, Sni};
-use crate::proto::{self, BootConfig, Ctl, FromGuest, GuestMount, Hello, Sample, Stats, ToGuest, SAMPLE_SECS};
+use crate::proto::{self, frame, BootConfig, Ctl, ExecSpec, FromGuest, GuestMount, Hello, Job, JobState, Sample, Stats, ToGuest, SAMPLE_SECS};
+use crate::watch::{record, Alert, Watch};
 use crate::{gateway, setup, vmm};
 use anyhow::{bail, Context, Result};
 use std::collections::{HashMap, VecDeque};
@@ -14,7 +15,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{self, Poll};
 use std::time::{Duration, Instant};
@@ -27,7 +28,7 @@ use tokio_vsock::{VsockAddr, VsockListener, VsockStream, VMADDR_CID_HOST};
 const VMADDR_PORT_ANY: u32 = u32::MAX;
 
 /// A log the guest can fill but not grow without bound: it keeps one old generation.
-struct CappedLog {
+pub struct CappedLog {
     path: PathBuf,
     file: fs::File,
     size: u64,
@@ -35,12 +36,12 @@ struct CappedLog {
 }
 
 impl CappedLog {
-    fn open(path: PathBuf, max: u64) -> Result<CappedLog> {
+    pub fn open(path: PathBuf, max: u64) -> Result<CappedLog> {
         let file = fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&path)?;
         let size = file.metadata()?.len();
         Ok(CappedLog { path, file, size, max })
     }
-    fn write(&mut self, b: &[u8]) {
+    pub fn write(&mut self, b: &[u8]) {
         if self.size + b.len() as u64 > self.max {
             let mut old = self.path.clone().into_os_string();
             old.push(".old");
@@ -78,6 +79,11 @@ struct Daemon {
     received: AtomicU64,
     sent: AtomicU64,
     history: Mutex<VecDeque<Sample>>,
+    /// Running jobs. Sending asks one to stop, and is answered when it has.
+    jobs: Mutex<HashMap<u64, mpsc::Sender<oneshot::Sender<()>>>>,
+    alarms: Mutex<Watch>,
+    /// The guest is shutting down, which ends its jobs.
+    stopping: AtomicBool,
 }
 
 /// Counts data in either direction as activity.
@@ -138,6 +144,8 @@ async fn sample(d: Arc<Daemon>, vm: u32, cpus: u32) {
         let cpu_percent = (now.saturating_sub(cpu).as_secs_f64() / secs / f64::from(cpus) * 1000.0).round().min(1000.0) / 10.0;
         let s = Sample { cpu_percent, memory_bytes, network_bytes_per_second: ((total - net) as f64 / secs) as u64 };
         (cpu, net, at) = (now, total, Instant::now());
+        let alerts = d.alarms.lock().unwrap().usage(at, cpu_percent, d.sent.load(Ordering::Relaxed));
+        alerts.into_iter().for_each(|a| d.alert(Some(a)));
         let mut h = d.history.lock().unwrap();
         if h.len() >= 600 / SAMPLE_SECS as usize {
             h.pop_front();
@@ -272,6 +280,7 @@ async fn serve(name: &str) -> Result<()> {
     let listener = VsockListener::bind(VsockAddr::new(VMADDR_CID_HOST, VMADDR_PORT_ANY)).context("listening on vsock")?;
     let port = listener.local_addr()?.port();
     let cid = pick_cid()?;
+    vmm::grow_disk(&base, &dir.join("disk.qcow2"), sb.disk_mib)?;
     let files = vmm::VmFiles { boot: &boot, base: &base, disk: &dir.join("disk.qcow2"), sockets: &sockets, cid, port };
     let mut vm = spawn(vmm::qemu(&sb, &files)?, "QEMU", Stdio::piped())?;
     let mut console = vm.stdout.take().unwrap();
@@ -329,7 +338,11 @@ async fn serve(name: &str) -> Result<()> {
         received: AtomicU64::new(0),
         sent: AtomicU64::new(0),
         history: Default::default(),
+        jobs: Default::default(),
+        alarms: Default::default(),
+        stopping: AtomicBool::new(false),
     });
+    end_old_jobs(name)?;
     tokio::spawn(stop_when_idle(d.clone(), vm_pid));
     tokio::spawn(sample(d.clone(), vm_pid, sb.cpus));
     tokio::spawn(async move {
@@ -392,6 +405,7 @@ async fn serve(name: &str) -> Result<()> {
     };
     let _ = fs::remove_file(&ctl_path);
     if stopping {
+        d.stopping.store(true, Ordering::Relaxed);
         let _ = d.control.send(ToGuest::Shutdown).await;
         if timeout(Duration::from_secs(10), vm.wait()).await.is_err() {
             eprintln!("guest did not shut down in time; killing it");
@@ -457,6 +471,11 @@ impl Daemon {
             "host": host, "port": port, "ip": ip, "reason": verdict.err(),
         });
         self.net_log.lock().unwrap().write(format!("{line}\n").as_bytes());
+        if verdict.is_err() {
+            let private = host == policy::HOST_ALIAS || ip.is_some_and(|i| !policy::is_public(i));
+            let a = self.alarms.lock().unwrap().refused(Instant::now(), host, private);
+            self.alert(a);
+        }
     }
 
     fn log_mcp(&self, plugin: &str, tool: &str, allowed: bool, reason: Option<&str>) {
@@ -465,11 +484,31 @@ impl Daemon {
             "plugin": plugin, "tool": tool, "reason": reason,
         });
         self.mcp_log.lock().unwrap().write(format!("{line}\n").as_bytes());
+        if !allowed {
+            let a = self.alarms.lock().unwrap().refused_tool(Instant::now(), plugin, tool);
+            self.alert(a);
+        }
+    }
+
+    fn alert(&self, a: Option<Alert>) {
+        let Some(a) = a else { return };
+        match record(&self.name, a) {
+            Ok(Some(why)) => {
+                eprintln!("{why}");
+                let _ = self.farewell.send(Some(why));
+                let _ = self.stop.try_send(());
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("warning: {e:#}"),
+        }
     }
 }
 
-fn humantime() -> String {
-    let t = nix::time::clock_gettime(nix::time::ClockId::CLOCK_REALTIME).map_or(0, |t| t.tv_sec());
+pub fn humantime() -> String {
+    time_text(nix::time::clock_gettime(nix::time::ClockId::CLOCK_REALTIME).map_or(0, |t| t.tv_sec()))
+}
+
+pub fn time_text(t: i64) -> String {
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::gmtime_r(&t, &mut tm) };
     format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)
@@ -515,9 +554,113 @@ async fn from_cli(d: Arc<Daemon>, mut s: UnixStream) -> Result<()> {
             let stats = d.stats();
             proto::send(&mut s, &stats).await?;
         }
+        Ok(Ctl::Job { spec }) => {
+            let j = start_job(d, spec).await?;
+            proto::send(&mut s, &j).await?;
+        }
+        Ok(Ctl::StopJob { id }) => {
+            let job = d.jobs.lock().unwrap().get(&id).cloned();
+            if let Some(j) = job {
+                let (tx, rx) = oneshot::channel();
+                let _ = j.send(tx).await;
+                let _ = rx.await;
+            }
+            proto::send(&mut s, &()).await?;
+        }
         Err(_) => {} // readiness probe
     }
     Ok(())
+}
+
+const JOBS_KEPT: usize = 50;
+
+fn jobs_dir(name: &str) -> Result<PathBuf> {
+    private_dir(sandbox_dir(name)?.join("jobs"))
+}
+
+fn save_job(dir: &Path, j: &Job) -> Result<()> {
+    let tmp = dir.join(format!(".{}.tmp", j.id));
+    fs::write(&tmp, serde_json::to_vec(j)?)?;
+    Ok(fs::rename(&tmp, dir.join(format!("{}.json", j.id)))?)
+}
+
+/// What still counts as running ended with the VM before this one.
+fn end_old_jobs(name: &str) -> Result<()> {
+    let dir = jobs_dir(name)?;
+    for mut j in crate::manage::load_jobs(name)?.into_iter().filter(|j| j.state == JobState::Running) {
+        j.state = JobState::Stopped;
+        save_job(&dir, &j)?;
+    }
+    Ok(())
+}
+
+async fn start_job(d: Arc<Daemon>, spec: ExecSpec) -> Result<Job> {
+    let dir = jobs_dir(&d.name)?;
+    // Before the first await, so that two of them cannot get the same number.
+    let all = crate::manage::load_jobs(&d.name)?;
+    let id = all.last().map_or(1, |j| j.id + 1);
+    let mut j = Job { id, command: spec.argv.clone(), state: JobState::Running, code: None, started: humantime(), ended: None, error: None };
+    save_job(&dir, &j)?;
+    let done: Vec<_> = all.iter().filter(|j| j.state != JobState::Running).collect();
+    for old in &done[..done.len().saturating_sub(JOBS_KEPT)] {
+        for kind in ["json", "log", "log.old"] {
+            let _ = fs::remove_file(dir.join(format!("{}.{kind}", old.id)));
+        }
+    }
+    let mut log = CappedLog::open(dir.join(format!("{id}.log")), 8 << 20)?;
+    let (tx, mut rx) = mpsc::channel::<oneshot::Sender<()>>(1);
+    d.jobs.lock().unwrap().insert(id, tx);
+    d.commands.fetch_add(1, Ordering::Relaxed);
+    let first = j.clone();
+    tokio::spawn(async move {
+        let mut asked = None;
+        let run = async {
+            let guest = tokio::select! {
+                g = d.open(|id| ToGuest::Exec { id, spec }) => g?,
+                a = rx.recv() => {
+                    asked = a;
+                    return Ok(None);
+                }
+            };
+            let (mut r, mut w) = tokio::io::split(Watched(guest, &d));
+            frame::write(&mut w, frame::STDIN, &[]).await?;
+            loop {
+                let f = tokio::select! {
+                    f = frame::read(&mut r) => f?,
+                    a = rx.recv() => {
+                        asked = a;
+                        // Makes the agent end the command, and hang up when that is done.
+                        let _ = w.shutdown().await;
+                        let _ = timeout(Duration::from_secs(5), tokio::io::copy(&mut r, &mut tokio::io::sink())).await;
+                        return Ok(None);
+                    }
+                };
+                match f {
+                    (frame::STDOUT | frame::STDERR, data) => log.write(&data),
+                    (frame::EXIT, data) => return Ok(Some(i32::from_be_bytes(data[..].try_into()?))),
+                    (frame::ERROR, data) => bail!("{}", String::from_utf8_lossy(&data[..data.len().min(1000)]).escape_debug()),
+                    _ => {}
+                }
+            }
+        };
+        match run.await {
+            _ if d.stopping.load(Ordering::Relaxed) => j.state = JobState::Stopped,
+            Ok(None) => j.state = JobState::Stopped,
+            Ok(c) => (j.state, j.code) = (JobState::Exited, c),
+            Err(e) => (j.state, j.error) = (JobState::Failed, Some(format!("{e:#}"))),
+        }
+        j.ended = Some(humantime());
+        if let Err(e) = save_job(&dir, &j) {
+            eprintln!("job {id}: {e:#}");
+        }
+        d.jobs.lock().unwrap().remove(&id);
+        d.commands.fetch_sub(1, Ordering::Relaxed);
+        d.touch();
+        if let Some(a) = asked {
+            let _ = a.send(());
+        }
+    });
+    Ok(first)
 }
 
 /// Relay an exec session until the guest is done. A quick command can end before
@@ -659,6 +802,10 @@ async fn relay(d: &Daemon, host: &str, port: u16, guest: VsockStream, remote: Tc
             };
             if let Err(e) = verdict {
                 d.log(host, port, None, Err(&e));
+                if e.starts_with("TLS server name") {
+                    let a = d.alarms.lock().unwrap().disguised(Instant::now(), host, &e);
+                    d.alert(a);
+                }
                 bail!("denied");
             }
             break;

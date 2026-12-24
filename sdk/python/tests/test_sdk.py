@@ -1,11 +1,13 @@
 """Runs against real sandboxes. ``boxvm`` must be in PATH."""
 
 import asyncio
+import filecmp
 import importlib.util
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -72,6 +74,85 @@ class SdkTest(unittest.TestCase):
         with ThreadPoolExecutor(8) as pool:
             out = list(pool.map(lambda i: self.sandbox.run(f"echo {i}").stdout, range(40)))
         self.assertEqual(out, [f"{i}\n" for i in range(40)])
+
+    def test_output_while_it_runs(self):
+        seen = []
+        r = self.sandbox.run("echo a; sleep 2; echo é >&2; exit 4", on_output=lambda kind, text: seen.append((kind, text, time.monotonic())))
+        self.assertEqual((r.stdout, r.stderr, r.code, r.timed_out), ("a\n", "é\n", 4, False))
+        self.assertEqual([s[:2] for s in seen], [("stdout", "a\n"), ("stderr", "é\n")])
+        self.assertGreater(seen[1][2] - seen[0][2], 1)
+        r = self.sandbox.run("head -c 3000000 /dev/zero | tr '\\0' x", on_output=lambda *_: None)
+        self.assertEqual((len(r.stdout), r.truncated), (1 << 20, True))
+        self.assertTrue(self.sandbox.run("sleep 30", timeout=1, on_output=print).timed_out)
+        with self.assertRaises(ZeroDivisionError):
+            self.sandbox.run("echo x; exec sleep 4321", on_output=lambda *_: 1 / 0)
+        time.sleep(2)
+        self.assertEqual(self.sandbox.run("pgrep -f 'sleep 432[1]'").stdout, "", "the command goes on")
+
+    def test_alerts(self):
+        with self.boxvm.create(IMAGE, memory="256M") as s:
+            self.assertEqual(s.alerts(), [])
+            s.run("for i in 1 2 3 4 5; do wget -T2 -qO- http://10.9.8.$i; done")
+            self.assertEqual([(a["kind"], a["serious"]) for a in s.alerts()], [("private-network", True)])
+            s.clear_alerts()
+            self.assertEqual(s.alerts(), [])
+            s.stop_on_alert()
+            self.assertTrue(next(x for x in self.boxvm.list() if x["name"] == s.name)["stop_on_alert"])
+
+    def test_jobs(self):
+        job = self.sandbox.start_job("echo $J; sleep 1; echo done; exit 5", env={"J": "hey"})
+        self.assertEqual(job.info()["state"], "running")
+        self.assertEqual((job.wait(20)["code"], job.logs()), (5, "hey\ndone\n"))
+        job = self.sandbox.start_job(["sleep", "1000"])
+        with self.assertRaises(TimeoutError):
+            job.wait(0)
+        job.stop()
+        self.assertEqual(self.sandbox.job(job.id).info()["state"], "stopped")
+
+    def test_directories(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(f"{d}/in/sub")
+            with open(f"{d}/in/sub/f", "wb") as f:
+                f.write(os.urandom(70 << 20))  # more than fits in a request for a file
+            self.sandbox.upload(f"{d}/in", "/up/here")
+            self.sandbox.download("/up/here/in", f"{d}/out")
+            self.assertTrue(filecmp.cmp(f"{d}/in/sub/f", f"{d}/out/in/sub/f", shallow=False))
+            with self.assertRaisesRegex(BoxvmError, "(?i)no such file"):
+                self.sandbox.download("/missing", d)
+            with self.assertRaisesRegex(BoxvmError, "(?i)no such file"):
+                self.sandbox.upload(f"{d}/missing", "/up")
+        self.sandbox.run("rm -r /up")
+
+    def test_change_and_copy(self):
+        with self.boxvm.create(IMAGE, memory="256M", disk="1G") as s:
+            s.run("echo one > /root/f; sync")
+            s.set_idle_timeout("2h")
+            s.set_network_default("allow")
+            s.update(env={"NEW": "v"}, ports=["18111:80"])
+            s.resize(cpus=1, memory="300M", disk="2G", restart=True)
+            info = next(x for x in self.boxvm.list() if x["name"] == s.name)
+            self.assertEqual((info["idle_timeout"], info["network"]["default"], info["memory_mib"], info["disk_mib"], info["ports"][0]["host"]), ("2h", "allow", 300, 2048, 18111))
+            self.assertEqual((s.run("echo $NEW").stdout, s.stats()["memory_limit_bytes"]), ("v\n", 300 << 20))
+            self.assertIsInstance(s.console(), str)
+            with self.assertRaisesRegex(BoxvmError, "running"):
+                s.snapshot("a")
+            s.snapshot("a", restart=True)
+            s.run("echo two > /root/f; sync")
+            s.update(unset_env=["NEW"], unpublish=[18111])
+            s.stop()
+            with s.fork() as copy, s.fork(snapshot="a") as old:
+                self.assertEqual((copy.run("cat /root/f").stdout, old.run("cat /root/f").stdout), ("two\n", "one\n"))
+            s.restore("a")
+            self.assertEqual(s.run("cat /root/f; echo $NEW").stdout, "one\n\n")
+            self.assertEqual([x["name"] for x in s.snapshots()], ["a"])
+            s.delete_snapshot("a")
+            self.assertEqual(s.snapshots(), [])
+            s.stop()
+            s.rename(s.name + "-b")
+            self.assertEqual(s.run("hostname").stdout, s.name + "\n")
+        self.assertIsInstance(self.boxvm.plugins(), list)
+        with self.assertRaises(BoxvmError):
+            self.sandbox.allow_plugins("does-not-exist")
 
     def test_errors(self):
         with self.assertRaisesRegex(BoxvmError, "unknown preset"):

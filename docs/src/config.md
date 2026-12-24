@@ -34,13 +34,14 @@ This counts as activity:
 
 - input or output in a terminal. A terminal that is only left open does not count
 - a command that `boxvm exec` or the API is waiting for, even if it is silent
+- a [background job](manage.md#background-jobs), until it ends
 - an open connection from an editor or SSH
 - traffic on a published port
 - more than 5% use of one CPU core, for example by a build in the background
 
 > Set `never` for a server that waits for requests. A request does not start a
-> stopped sandbox. The same goes for background programs that mostly wait or
-> download slowly.
+> stopped sandbox. The same goes for programs that you put in the background
+> yourself and that mostly wait or download slowly; as a job, they count.
 
 `boxvm run` without `--name` has no timeout by default, because the sandbox is deleted when
 it ends.

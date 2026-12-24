@@ -92,6 +92,24 @@ pub fn main(ops: Ops, listen: std::net::SocketAddr, until_stdin_closes: bool) ->
             .route("/sandboxes/{name}/export", get(export))
             .route("/sandboxes/{name}/exec", post(exec))
             .route("/sandboxes/{name}/files", get(read_file).put(write_file))
+            .route("/sandboxes/{name}/exec/stream", post(exec_stream))
+            .route("/sandboxes/{name}/archive", get(download).put(upload))
+            .route("/sandboxes/{name}/fork", post(fork))
+            .route("/sandboxes/{name}/rename", post(rename))
+            .route("/sandboxes/{name}/snapshots", get(snapshots).post(snapshot))
+            .route("/sandboxes/{name}/snapshots/{tag}", axum::routing::delete(remove_snapshot))
+            .route("/sandboxes/{name}/snapshots/{tag}/restore", post(restore))
+            .route("/sandboxes/{name}/settings", post(set))
+            .route("/sandboxes/{name}/jobs", get(jobs).post(start_job))
+            .route("/sandboxes/{name}/jobs/{id}", axum::routing::delete(stop_job))
+            .route("/sandboxes/{name}/jobs/{id}/log", get(job_log))
+            .route("/sandboxes/{name}/mcps", post(mcps))
+            .route("/sandboxes/{name}/console", get(console))
+            .route("/alerts", get(alerts))
+            .route("/sandboxes/{name}/alerts", axum::routing::delete(clear_alerts))
+            .route("/sandboxes/{name}/watch", post(watch))
+            .route("/plugins", get(plugins))
+            .route("/prune", post(prune))
             .route("/info", get(info))
             .route("/hosts", get(hosts).post(add_host))
             .route("/hosts/{name}", axum::routing::delete(remove_host))
@@ -275,11 +293,12 @@ async fn idle(O(ops): O, Path(n): Path<String>, Json(r): Json<IdleReq>) -> R<Val
 struct ResizeReq {
     cpus: Option<u32>,
     memory: Option<String>,
+    disk: Option<String>,
     #[serde(default)]
     restart: bool,
 }
 async fn resize(O(ops): O, Path(n): Path<String>, Json(r): Json<ResizeReq>) -> R<Value> {
-    ops.resize(&n, r.cpus, r.memory.as_deref(), r.restart).await?;
+    ops.resize(&n, r.cpus, r.memory.as_deref(), r.disk.as_deref(), r.restart).await?;
     Ok(Json(json!({})))
 }
 async fn stats(O(ops): O, Path(n): Path<String>) -> R<Value> {
@@ -311,12 +330,196 @@ struct ExecReq {
     stdin: String,
     timeout_seconds: Option<u64>,
 }
-async fn exec(O(ops): O, Path(n): Path<String>, Json(r): Json<ExecReq>) -> R<crate::ops::Output> {
-    if r.command.is_empty() {
-        return Err(anyhow::anyhow!("command is empty").into());
+impl ExecReq {
+    fn exec(self) -> Result<Exec> {
+        anyhow::ensure!(!self.command.is_empty(), "command is empty");
+        let timeout = self.timeout_seconds.map(Duration::from_secs);
+        Ok(Exec { argv: self.command, workdir: self.workdir, user: self.user, env: self.env, stdin: self.stdin.into_bytes(), timeout })
     }
-    let timeout = r.timeout_seconds.map(Duration::from_secs);
-    Ok(Json(ops.exec(&n, Exec { argv: r.command, workdir: r.workdir, user: r.user, env: r.env, stdin: r.stdin.into_bytes(), timeout }).await?))
+}
+async fn exec(O(ops): O, Path(n): Path<String>, Json(r): Json<ExecReq>) -> R<crate::ops::Output> {
+    Ok(Json(ops.exec(&n, r.exec()?).await?))
+}
+
+type Chunk = std::io::Result<axum::body::Bytes>;
+/// A response that is sent while it is made. The sender notices when nobody reads it any more.
+struct Chunks(tokio::sync::mpsc::Receiver<Chunk>);
+impl hyper::body::Body for Chunks {
+    type Data = axum::body::Bytes;
+    type Error = std::io::Error;
+    fn poll_frame(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context) -> std::task::Poll<Option<std::io::Result<hyper::body::Frame<Self::Data>>>> {
+        self.0.poll_recv(cx).map(|c| c.map(|c| c.map(hyper::body::Frame::data)))
+    }
+}
+fn stream(kind: &'static str, rx: tokio::sync::mpsc::Receiver<Chunk>) -> Response {
+    ([(header::CONTENT_TYPE, kind)], axum::body::Body::new(Chunks(rx))).into_response()
+}
+
+/// One JSON object per line: `{"stdout": …}` and `{"stderr": …}`, then `{"end": {"code": …, "timed_out": …}}`.
+async fn exec_stream(O(ops): O, Path(n): Path<String>, Json(r): Json<ExecReq>) -> Result<Response, Fail> {
+    let mut events = ops.exec_stream(&n, r.exec()?)?;
+    let (tx, rx) = tokio::sync::mpsc::channel(16);
+    tokio::spawn(async move {
+        loop {
+            let e = tokio::select! {
+                e = events.recv() => e,
+                _ = tx.closed() => return,
+            };
+            let Some(line) = e.and_then(|e| serde_json::to_string(&e).ok()) else { return };
+            if tx.send(Ok((line + "\n").into())).await.is_err() {
+                return;
+            }
+        }
+    });
+    Ok(stream("application/x-ndjson", rx))
+}
+
+async fn errors_of(child: &mut tokio::process::Child) -> String {
+    let mut t = vec![];
+    if let Some(e) = child.stderr.take() {
+        let _ = e.take(4096).read_to_end(&mut t).await;
+    }
+    String::from_utf8_lossy(&t).trim().trim_start_matches("boxvm: ").to_string()
+}
+
+/// A file or directory as a tar archive, of any size.
+async fn download(O(ops): O, Path(n): Path<String>, Query(q): Query<FileQuery>) -> Result<Response, Fail> {
+    let mut child = ops.tar(&n, &q.path, true)?;
+    drop(child.stdin.take());
+    let mut out = child.stdout.take().unwrap();
+    let mut buf = vec![0; 64 << 10];
+    // Without a first piece it is an error that can still be reported as one.
+    let mut have = out.read(&mut buf).await?;
+    if have == 0 {
+        return Err(anyhow::anyhow!("{}", errors_of(&mut child).await).into());
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel::<Chunk>(4);
+    tokio::spawn(async move {
+        while have > 0 {
+            if tx.send(Ok(axum::body::Bytes::copy_from_slice(&buf[..have]))).await.is_err() {
+                return;
+            }
+            have = tokio::select! {
+                n = out.read(&mut buf) => n.unwrap_or(0),
+                _ = tx.closed() => return,
+            };
+        }
+        // Breaks the connection off, so that nobody takes a part for the whole.
+        if !child.wait().await.is_ok_and(|s| s.success()) {
+            let _ = tx.send(Err(std::io::Error::other("tar failed"))).await;
+        }
+    });
+    Ok(stream("application/x-tar", rx))
+}
+
+/// Unpack a tar archive into a directory.
+async fn upload(O(ops): O, Path(n): Path<String>, Query(q): Query<FileQuery>, body: axum::body::Body) -> R<Value> {
+    use http_body_util::BodyExt;
+    let mut child = ops.tar(&n, &q.path, false)?;
+    let mut input = child.stdin.take().unwrap();
+    let mut body = body;
+    let feed = async move {
+        while let Some(f) = body.frame().await {
+            if let Ok(b) = f.context("the upload was interrupted")?.into_data() {
+                if input.write_all(&b).await.is_err() {
+                    break; // tar says why
+                }
+            }
+        }
+        anyhow::Ok(())
+    };
+    let (fed, e) = tokio::join!(feed, errors_of(&mut child));
+    fed?;
+    if !child.wait().await?.success() {
+        return Err(anyhow::anyhow!("{e}").into());
+    }
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct CopyReq {
+    name: String,
+    snapshot: Option<String>,
+    #[serde(default)]
+    restart: bool,
+}
+async fn fork(O(ops): O, Path(n): Path<String>, Json(r): Json<CopyReq>) -> R<Value> {
+    ops.fork(&n, &r.name, r.snapshot.as_deref(), r.restart).await?;
+    Ok(Json(json!({"name": r.name})))
+}
+async fn rename(O(ops): O, Path(n): Path<String>, Json(r): Json<CopyReq>) -> R<Value> {
+    ops.rename(&n, &r.name).await?;
+    Ok(Json(json!({"name": r.name})))
+}
+async fn snapshots(O(ops): O, Path(n): Path<String>) -> R<Value> {
+    Ok(Json(ops.snapshots(&n).await?))
+}
+async fn snapshot(O(ops): O, Path(n): Path<String>, Json(r): Json<CopyReq>) -> R<Value> {
+    ops.snapshot(&n, "create", &r.name, r.restart).await?;
+    Ok(Json(json!({})))
+}
+#[derive(Deserialize)]
+struct RestoreReq {
+    #[serde(default)]
+    restart: bool,
+}
+async fn restore(O(ops): O, Path((n, tag)): Path<(String, String)>, Json(r): Json<RestoreReq>) -> R<Value> {
+    ops.snapshot(&n, "restore", &tag, r.restart).await?;
+    Ok(Json(json!({})))
+}
+async fn remove_snapshot(O(ops): O, Path((n, tag)): Path<(String, String)>) -> R<Value> {
+    ops.snapshot(&n, "rm", &tag, false).await?;
+    Ok(Json(json!({})))
+}
+async fn set(O(ops): O, Path(n): Path<String>, Json(r): Json<crate::ops::ChangeReq>) -> R<Value> {
+    ops.set(&n, &r).await?;
+    Ok(Json(json!({})))
+}
+async fn jobs(O(ops): O, Path(n): Path<String>) -> R<Value> {
+    Ok(Json(ops.jobs(&n).await?))
+}
+async fn start_job(O(ops): O, Path(n): Path<String>, Json(r): Json<ExecReq>) -> R<Value> {
+    Ok(Json(json!({"id": ops.start_job(&n, r.exec()?).await?})))
+}
+async fn stop_job(O(ops): O, Path((n, id)): Path<(String, u64)>) -> R<Value> {
+    ops.stop_job(&n, id).await?;
+    Ok(Json(json!({})))
+}
+async fn job_log(O(ops): O, Path((n, id)): Path<(String, u64)>) -> R<Value> {
+    Ok(Json(json!({"log": ops.job_log(&n, id).await?})))
+}
+async fn console(O(ops): O, Path(n): Path<String>) -> R<Value> {
+    Ok(Json(json!({"log": ops.console(&n).await?})))
+}
+#[derive(Deserialize)]
+struct PluginReq {
+    action: String,
+    plugins: Vec<String>,
+}
+async fn mcps(O(ops): O, Path(n): Path<String>, Json(r): Json<PluginReq>) -> R<Value> {
+    ops.mcps(&n, &r.action, &r.plugins).await?;
+    Ok(Json(json!({})))
+}
+async fn alerts(O(ops): O) -> R<Value> {
+    Ok(Json(ops.alerts().await?))
+}
+async fn clear_alerts(O(ops): O, Path(n): Path<String>) -> R<Value> {
+    ops.clear_alerts(&n).await?;
+    Ok(Json(json!({})))
+}
+#[derive(Deserialize)]
+struct WatchReq {
+    stop: bool,
+}
+async fn watch(O(ops): O, Path(n): Path<String>, Json(r): Json<WatchReq>) -> R<Value> {
+    ops.stop_on_alert(&n, r.stop).await?;
+    Ok(Json(json!({})))
+}
+async fn plugins(O(ops): O) -> R<Value> {
+    Ok(Json(ops.plugins().await?))
+}
+async fn prune(O(ops): O) -> R<Value> {
+    Ok(Json(json!({"removed": ops.prune().await?})))
 }
 
 #[derive(Deserialize)]
@@ -334,11 +537,13 @@ async fn write_file(O(ops): O, Path(n): Path<String>, Query(q): Query<FileQuery>
 #[derive(Deserialize)]
 struct WsQuery {
     host: Option<String>,
+    #[serde(default)]
+    tmux: bool,
 }
 async fn terminal(State(a): S, Path(name): Path<String>, Query(q): Query<WsQuery>, ws: WebSocketUpgrade) -> Response {
     ws.on_upgrade(move |mut s| async move {
         let r = match admit(&a, &q, &mut s).await {
-            Ok(ops) => shell(&ops, &name, &mut s).await,
+            Ok(ops) => shell(&ops, &name, q.tmux, &mut s).await,
             Err(e) => Err(e),
         };
         if let Err(e) = r {
@@ -412,11 +617,13 @@ async fn vnc(ops: &Ops, name: &str, s: &mut WebSocket) -> Result<()> {
 }
 
 /// Text frames from the browser are "rows,cols"; binary frames are keystrokes.
-async fn shell(ops: &Ops, name: &str, s: &mut WebSocket) -> Result<()> {
+async fn shell(ops: &Ops, name: &str, tmux: bool, s: &mut WebSocket) -> Result<()> {
     crate::config::valid_name(name)?;
     let pty = nix::pty::openpty(None, None)?;
     nix::fcntl::fcntl(&pty.master, nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::FD_CLOEXEC))?;
-    let mut c = ops.command(&["shell".into(), name.into()])?;
+    let mut args = vec!["shell".to_string(), name.into()];
+    args.extend(tmux.then(|| "--tmux".to_string()));
+    let mut c = ops.command(&args)?;
     c.env("TERM", "xterm-256color").stdin(pty.slave.try_clone()?).stdout(pty.slave.try_clone()?).stderr(pty.slave);
     unsafe {
         c.pre_exec(|| {
