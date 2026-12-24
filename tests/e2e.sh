@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end tests against real VMs. Needs KVM, podman and internet access.
-# Scenarios are independent and run in parallel. Usage: tests/e2e.sh [scenario...]
+# Scenarios are independent and run in parallel, two for each CPU. Usage: tests/e2e.sh [scenario...]
 cd "$(dirname "$0")/.." || exit 1
 export B=$PWD/target/x86_64-unknown-linux-musl/release/boxvm
 export IMG=docker.io/library/alpine:3.22 ID=t$$
@@ -396,7 +396,11 @@ t_clone() {
 }
 
 all=(basic files net life mcp web split code profile claude idle clone export all mcps copy set jobs watch); [ $# -gt 0 ] && all=("$@")
-for t in "${all[@]}"; do t_$t > "$T/$t.out" 2>&1 & pids+=($!); done
-wait "${pids[@]}"
+max=$((2 * $(nproc))) # with more, VMs on a small CI machine do not boot in time
+for t in "${all[@]}"; do
+  while [ "$(jobs -rp | wc -l)" -ge $max ]; do wait -n; done
+  t_$t > "$T/$t.out" 2>&1 &
+done
+wait
 for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; grep -q "^ok" "$T/$t.out" || { echo "FAIL  $t reported nothing"; silent=1; }; done
 [ -z "$silent" ] && ! grep -qE '^FAIL|command not found|Traceback' "$T"/*.out
