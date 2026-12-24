@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end tests against real VMs. Needs KVM, podman and internet access.
-# Scenarios are independent and run in parallel. Usage: tests/e2e.sh [scenario...]
+# Scenarios are independent and run in parallel, two for each CPU. Usage: tests/e2e.sh [scenario...]
 cd "$(dirname "$0")/.." || exit 1
 export B=$PWD/target/x86_64-unknown-linux-musl/release/boxvm
 export IMG=docker.io/library/alpine:3.22 ID=t$$
@@ -29,17 +29,22 @@ t_code() {
   check "local IDE" "boxvm shell $n" "$(PATH=$HOME/bin:$PATH box code --editor openide)"; sleep .3; check "IDE gets the project" "$p" "$(cat "$T/ide")"
 }
 t_split() { # with a tmux server of its own, so that yours is left alone
-  unset TMUX; export TMUX_TMPDIR=$T/tmux; mkdir -p "$TMUX_TMPDIR"; a=$ID-sa; b=$ID-sb
+  unset TMUX; export TMUX_TMPDIR=$T/tmux TERM=xterm; mkdir -p "$TMUX_TMPDIR"; a=$ID-sa; b=$ID-sb # CI has no TERM
   for n in $a $b; do box create $n --no-config -i $IMG -m 256M >/dev/null & done; wait
-  open() { timeout 30 script -qec "stty rows 40 cols 120; $B tmux $a $b" /dev/null < <(sleep "$1") > "$T/split" 2>&1; }
-  s="boxvm/$a+$b"; open 12 & sleep 6
+  open() { timeout 60 script -qec "stty rows 40 cols 120; $B tmux $a $b" /dev/null < <(sleep 60) > "$T/split" 2>&1; }
+  soon() { for _ in $(seq 100); do "$@" && return; sleep .2; done; } # the check after it reports what is missing
+  attached() { [ -n "$(tmux list-clients -t "=$s" 2>/dev/null)" ]; }
+  panes() { for i in $(tmux list-panes -t "=$s:" -F '#{pane_id}' 2>/dev/null); do tmux capture-pane -p -t "$i"; done > "$T/panes"; }
+  prompts() { panes; [ "$(grep -c '[#$] *$' "$T/panes")" -ge 2 ]; }
+  answers() { panes; grep -q "in-$a-42" "$T/panes" && grep -q "in-$b-42" "$T/panes"; }
+  window() { [ "$(tmux list-panes -t '=mine:boxvm' -F '#{@boxvm}' 2>/dev/null | xargs)" = "$a $b" ]; }
+  s="boxvm/$a+$b"; open & soon attached; soon prompts
   check "split: a pane for each sandbox" "$a $b" "$(tmux list-panes -t "=$s:" -F '#{@boxvm}' 2>&1 | xargs)"
-  tmux set-option -w -t "=$s:" synchronize-panes on; tmux send-keys -t "=$s:" 'V=$((40+2)); echo in-$(hostname)-$V' Enter; sleep 1.5
-  for i in $(tmux list-panes -t "=$s:" -F '#{pane_id}'); do tmux capture-pane -p -t "$i"; done > "$T/panes"
+  tmux set-option -w -t "=$s:" synchronize-panes on; tmux send-keys -t "=$s:" 'V=$((40+2)); echo in-$(hostname)-$V' Enter; soon answers
   check "split: the first is in its sandbox" "in-$a-42" "$(cat "$T/panes")"; check "split: and the second" "in-$b-42" "$(cat "$T/panes")"
-  tmux detach-client -s "=$s"; wait; open 12 & sleep 3; tmux detach-client -s "=$s"; wait # or the end of its input would end the shells
+  tmux detach-client -s "=$s"; wait; open & soon attached; soon grep -q "in-$b-42" "$T/split"; tmux detach-client -s "=$s"; wait # or the end of its input would end the shells
   check "split: comes back to the same shells" "in-$b-42" "$(cat "$T/split")"; check "split: only one session" "$s" "$(tmux ls -F '#S' | xargs)"
-  tmux new-session -d -s mine "$B tmux $a $b; sleep 20"; sleep 3
+  tmux new-session -d -s mine -n first "$B tmux $a $b; sleep 60"; soon window
   check "split: a window if already in tmux" "$a $b" "$(tmux list-panes -t '=mine:boxvm' -F '#{@boxvm}' 2>&1 | xargs)"
   check "split: unknown sandbox" "boxvm: " "$(box tmux $ID-nope)"; tmux kill-server
 }
@@ -391,7 +396,11 @@ t_clone() {
 }
 
 all=(basic files net life mcp web split code profile claude idle clone export all mcps copy set jobs watch); [ $# -gt 0 ] && all=("$@")
-for t in "${all[@]}"; do t_$t > "$T/$t.out" 2>&1 & pids+=($!); done
-wait "${pids[@]}"
+max=$((2 * $(nproc))) # with more, VMs on a small CI machine do not boot in time
+for t in "${all[@]}"; do
+  while [ "$(jobs -rp | wc -l)" -ge $max ]; do wait -n; done
+  t_$t > "$T/$t.out" 2>&1 &
+done
+wait
 for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; grep -q "^ok" "$T/$t.out" || { echo "FAIL  $t reported nothing"; silent=1; }; done
 [ -z "$silent" ] && ! grep -qE '^FAIL|command not found|Traceback' "$T"/*.out
