@@ -1,0 +1,76 @@
+{
+  "name": "boxvm",
+  "displayName": "boxvm sandboxes",
+  "description": "Start disposable Linux microVMs for your projects, and open them in the editor",
+  "version": "0.1.0",
+  "publisher": "bigg01",
+  "license": "MIT OR Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/bigg01/boxvm.git", "directory": "plugins/vscode" },
+  "icon": "icon.png",
+  "categories": ["Other"],
+  "keywords": ["sandbox", "microvm", "remote", "devcontainer"],
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "extensionKind": ["workspace", "ui"],
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Sandboxes for an untrusted folder ignore its boxvm.toml and devcontainer.json."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "configuration": {
+      "title": "boxvm",
+      "properties": {
+        "boxvm.path": {
+          "type": "string",
+          "default": "",
+          "scope": "application",
+          "description": "Path of the boxvm program. If empty, it is searched in PATH and ~/.local/bin."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [{ "id": "boxvm", "title": "boxvm", "icon": "icon.svg" }]
+    },
+    "views": {
+      "boxvm": [{ "id": "boxvm.sandboxes", "name": "Sandboxes", "contextualTitle": "boxvm" }]
+    },
+    "viewsWelcome": [
+      {
+        "view": "boxvm.sandboxes",
+        "contents": "No sandboxes yet.\n[Start Sandbox for Folder](command:boxvm.startFolder)\n[Open Folder in Sandbox](command:boxvm.openFolder)"
+      }
+    ],
+    "commands": [
+      { "command": "boxvm.startFolder", "category": "boxvm", "title": "Start Sandbox for Folder", "icon": "$(add)" },
+      { "command": "boxvm.openFolder", "category": "boxvm", "title": "Open Folder in Sandbox", "icon": "$(remote)" },
+      { "command": "boxvm.refresh", "category": "boxvm", "title": "Refresh", "icon": "$(refresh)" },
+      { "command": "boxvm.start", "category": "boxvm", "title": "Start Sandbox", "icon": "$(play)" },
+      { "command": "boxvm.stop", "category": "boxvm", "title": "Stop Sandbox", "icon": "$(debug-stop)" },
+      { "command": "boxvm.terminal", "category": "boxvm", "title": "Open Terminal in Sandbox", "icon": "$(terminal)" },
+      { "command": "boxvm.window", "category": "boxvm", "title": "Open Sandbox in New Window", "icon": "$(remote-explorer)" },
+      { "command": "boxvm.delete", "category": "boxvm", "title": "Delete Sandbox", "icon": "$(trash)" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "boxvm.startFolder", "when": "view == boxvm.sandboxes", "group": "navigation@1" },
+        { "command": "boxvm.openFolder", "when": "view == boxvm.sandboxes", "group": "navigation@2" },
+        { "command": "boxvm.refresh", "when": "view == boxvm.sandboxes", "group": "navigation@3" }
+      ],
+      "view/item/context": [
+        { "command": "boxvm.start", "when": "view == boxvm.sandboxes && viewItem == stopped", "group": "inline@1" },
+        { "command": "boxvm.stop", "when": "view == boxvm.sandboxes && viewItem == running", "group": "inline@1" },
+        { "command": "boxvm.terminal", "when": "view == boxvm.sandboxes", "group": "inline@2" },
+        { "command": "boxvm.window", "when": "view == boxvm.sandboxes", "group": "inline@3" },
+        { "command": "boxvm.delete", "when": "view == boxvm.sandboxes", "group": "9_delete" }
+      ]
+    }
+  },
+  "scripts": {
+    "test": "node --test test/cli.test.js",
+    "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies"
+  }
+}

@@ -27,6 +27,10 @@ t_machine() {
   check "quoting, kernel" $'it\'s $HOME\n6.' "$o"; check "exit code" code=4 "$o"
   check "stdin" 3000000 "$(head -c 3000000 /dev/zero | "$B" exec life -- sh -c 'cat | wc -c')"
   check "log" "deny  example.org:80" "$(box net life log)"
+  box exec life -- sh -c 'echo one > /root/f; sync'; box snapshot life create a --restart; box exec life -- sh -c 'echo two > /root/f'
+  check "snapshot there" a "$(box snapshot life)"; check "copy there" life2 "$(box fork life life2 --snapshot a)"; check "copy has the disk" one "$(box exec life2 -- cat /root/f)"
+  box stop life2; box rename life2 life3; box set life3 -e NEW=v; box resize life3 --disk 3G; check "new name and settings there" "v life3" "$(box exec life3 -- sh -c 'echo $NEW $(hostname)')"
+  check "job there" 1 "$(box exec -d life3 -- sh -c 'echo from-job; sleep 2; echo end')"; check "its output" "from-job end" "$(box jobs life3 logs 1 -f | xargs)"; box rm -f life3
   box net life allow example.org:80; check "live rule" ok "$(box exec life -- sh -c 'wget -T8 -qO- http://example.org >/dev/null && echo ok')"
   mkdir -p "$T/src"; echo c > "$T/src/f"; box cp "$T/src" life:/tmp >/dev/null; box cp life:/tmp/src "$T/back"; check "cp both ways" c "$(cat "$T/back/src/f")"
   check "shared directories are refused" "cannot be shared" "$(box create x -i $IMG -v /tmp)"

@@ -158,14 +158,19 @@ fn wait_ready(name: &str, mut child: Option<(std::process::Child, std::path::Pat
     Ok(())
 }
 
-pub fn stats(name: &str) -> Result<proto::Stats> {
+/// Ask the daemon something that it answers with one message.
+pub fn ask<T: serde::de::DeserializeOwned>(name: &str, what: &Ctl) -> Result<T> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     rt.block_on(async {
         let mut s = UnixStream::connect(runtime_dir(name)?.join("ctl.sock")).await.with_context(|| format!("sandbox {name} is not running"))?;
-        proto::send(&mut s, &Ctl::Stats).await?;
-        let r = tokio::time::timeout(Duration::from_secs(5), proto::recv(&mut s)).await.context("no answer")?;
-        r.with_context(|| format!("no numbers for {name}: it was started by an older boxvm; stop and start it once"))
+        proto::send(&mut s, what).await?;
+        let r = tokio::time::timeout(Duration::from_secs(20), proto::recv(&mut s)).await.context("no answer")?;
+        r.with_context(|| format!("no answer from {name}: it was probably started by an older boxvm; stop and start it once"))
     })
+}
+
+pub fn stats(name: &str) -> Result<proto::Stats> {
+    ask(name, &Ctl::Stats)
 }
 
 pub fn stop(name: &str) -> Result<()> {

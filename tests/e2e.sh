@@ -28,6 +28,21 @@ t_code() {
   printf '#!/bin/sh\necho "$@" > %s/ide\n' "$T" > "$HOME/bin/openide"; chmod +x "$HOME/bin/openide"
   check "local IDE" "boxvm shell $n" "$(PATH=$HOME/bin:$PATH box code --editor openide)"; sleep .3; check "IDE gets the project" "$p" "$(cat "$T/ide")"
 }
+t_split() { # with a tmux server of its own, so that yours is left alone
+  unset TMUX; export TMUX_TMPDIR=$T/tmux; mkdir -p "$TMUX_TMPDIR"; a=$ID-sa; b=$ID-sb
+  for n in $a $b; do box create $n --no-config -i $IMG -m 256M >/dev/null & done; wait
+  open() { timeout 30 script -qec "stty rows 40 cols 120; $B tmux $a $b" /dev/null < <(sleep "$1") > "$T/split" 2>&1; }
+  s="boxvm/$a+$b"; open 12 & sleep 6
+  check "split: a pane for each sandbox" "$a $b" "$(tmux list-panes -t "=$s:" -F '#{@boxvm}' 2>&1 | xargs)"
+  tmux set-option -w -t "=$s:" synchronize-panes on; tmux send-keys -t "=$s:" 'V=$((40+2)); echo in-$(hostname)-$V' Enter; sleep 1.5
+  for i in $(tmux list-panes -t "=$s:" -F '#{pane_id}'); do tmux capture-pane -p -t "$i"; done > "$T/panes"
+  check "split: the first is in its sandbox" "in-$a-42" "$(cat "$T/panes")"; check "split: and the second" "in-$b-42" "$(cat "$T/panes")"
+  tmux detach-client -s "=$s"; wait; open 12 & sleep 3; tmux detach-client -s "=$s"; wait # or the end of its input would end the shells
+  check "split: comes back to the same shells" "in-$b-42" "$(cat "$T/split")"; check "split: only one session" "$s" "$(tmux ls -F '#S' | xargs)"
+  tmux new-session -d -s mine "$B tmux $a $b; sleep 20"; sleep 3
+  check "split: a window if already in tmux" "$a $b" "$(tmux list-panes -t '=mine:boxvm' -F '#{@boxvm}' 2>&1 | xargs)"
+  check "split: unknown sandbox" "boxvm: " "$(box tmux $ID-nope)"; tmux kill-server
+}
 t_idle() { # each scenario has its own sandbox, and they wait at the same time
   mk() { box create $ID-i$1 --no-config -i $IMG -m 256M --idle-timeout 4s "${@:2}" >/dev/null; box exec $ID-i$1 -- sh -c 'echo keep > /root/f; sync'; }
   st() { box ls | awk -v n=$ID-i$1 '$1 == n {print $2}'; }
@@ -235,6 +250,25 @@ except Exception as e: d += repr(e).encode()
 print(d.decode(errors="replace"))
 P
 ); check "terminal" A42B "$o"; check "terminal size" "33 99" "$o"
+  check "page: tmux button" 'id="tmux"' "$(curl -s $u/)"
+  o=$(N=$n python3 -I - <<'P'
+import os, socket, time
+def go(send, until):
+    s = socket.create_connection(("127.0.0.1", 17777)); s.settimeout(40)
+    s.sendall(f"GET /ws/{os.environ['N']}?tmux=true HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n".encode())
+    def f(op, d): s.sendall(bytes([0x80 | op, 0x80 | len(d)]) + b"\0\0\0\0" + d)
+    f(1, os.environ["BOXVM_TOKEN"].encode()); f(1, b"33,99"); d = b""
+    try:
+        while b"[boxvm]" not in d: d += s.recv(4096) # the status line
+        time.sleep(.5); f(2, send)
+        while until not in d: d += s.recv(4096)
+        return "ok"
+    except Exception as e: return repr(e) + d.decode(errors="replace")
+    finally: s.close()
+print("first", go(b"X=4; echo A$((X+38))B\n", b"A42B")); time.sleep(1); print("again", go(b"echo C$((X+39))D\n", b"C43D"))
+P
+); check "tmux: opens, installed if needed" "first ok" "$o"; check "tmux: the session goes on" "again ok" "$o"
+  check "tmux: the mirror is not left allowed" '"example.com","foo.com:1"]' "$(a $u/api/sandboxes)"
   box exec $n -- sh -c 'printf "#!/bin/sh\nprintf RFB\nexec head -c 5000\n" > /usr/local/bin/boxvm-screen; chmod +x /usr/local/bin/boxvm-screen'
   o=$(N=$n python3 -I - <<'P'
 import os, socket, struct
@@ -271,6 +305,62 @@ P
   a -X DELETE $u/api/sandboxes/$n >/dev/null; refute "delete" $n "$(a $u/api/sandboxes)"; kill $srv
 }
 
+t_copy() { # snapshots, copies with the disk, new names
+  n=$ID-cp; box create $n --no-config -i $IMG -m 256M -p 18101:80 -e KEY=v --disk 2G >/dev/null; box exec $n -- sh -c 'echo one > /root/f; sync'
+  check "snapshot: not while it runs" "is running" "$(box snapshot $n create a)"
+  box snapshot $n create a --restart; check "snapshot: --restart starts it again" running "$(box ls | awk -v n=$n '$1 == n {print $2}')"
+  check "snapshot: list" a "$(box snapshot $n)"; check "snapshot: a name is used once" "already has" "$(box snapshot $n create a --restart)"
+  check "snapshot: its name is not a path" "cannot be the name" "$(box snapshot $n create ../x)"
+  box exec $n -- sh -c 'echo two > /root/f; sync'; box net $n allow example.com; box stop $n
+  check "fork" $n-b "$(box fork $n $n-b)"; check "fork: has the disk and variables" "two v $n-b" "$(box exec $n-b -- sh -c 'echo $(cat /root/f) $KEY $(hostname)')"
+  check "fork: without the ports" '"ports": []' "$(box inspect $n-b)"; check "fork: not over another" "already exists" "$(box fork $n $n-b)"
+  box fork $n $n-c --snapshot a >/dev/null; check "fork: from a snapshot" one "$(box exec $n-c -- cat /root/f)"
+  box net $n remove example.com; box snapshot $n restore a; check "restore: the disk is back" one "$(box exec $n -- cat /root/f)"
+  refute "restore: rules are not" example.com "$(box net $n)"; box exec $n-b -- sh -c 'echo three > /root/f'; check "fork: its own disk" one "$(box exec $n -- cat /root/f)"
+  box snapshot $n rm a; check "snapshot: deleted" "no snapshot" "$(box snapshot $n restore a --restart)"
+  check "rename: not while it runs" "is running" "$(box rename $n $n-d)"; box stop $n; box rename $n $n-d
+  check "rename" "one $n-d" "$(box exec $n-d -- sh -c 'echo $(cat /root/f) $(hostname)')"; check "rename: the old one is gone" "no sandbox" "$(box start $n)"
+}
+t_set() {
+  n=$ID-set; w=$T/set; mkdir -p "$w/s"; echo hi > "$w/f"; echo k > "$w/s/k"
+  box create $n --no-config -i $IMG -m 256M --disk 1G -e A=1 -e B=2 >/dev/null; box start $n
+  check "set: it says when" "starts again" "$(box set $n -v "$w:/w" --hide "$w/s" -p 18102:80 -e A=3 --unset-env B)"
+  check "set: variables apply at once" "[3] []" "$(box exec $n -- sh -c 'echo "[$A] [$B]"')"
+  box resize $n --disk 3G --restart; check "set: directory, still hidden parts" "hi []" "$(box exec $n -- sh -c 'echo "$(cat /w/f) [$(ls /w/s)]"')"
+  check "resize: the disk has grown" ok "$(box exec $n -- sh -c '[ $(df -m / | awk "END {print \$2}") -gt 2500 ] && echo ok')"
+  check "resize: a disk cannot shrink" "only grow" "$(box resize $n --disk 1G)"
+  box exec $n -- sh -c 'setsid sh -c "while :; do echo hi | nc -l -p 80; done" >/dev/null 2>&1 </dev/null &'; sleep .3
+  check "set: published port" hi "$(curl -s -m2 --http0.9 http://127.0.0.1:18102/)"
+  box set $n --unmount /w --unpublish 18102 --restart; refute "set: no longer shared" hi "$(box exec $n -- cat /w/f)"
+  refute "set: no longer published" hi "$(curl -s -m2 --http0.9 http://127.0.0.1:18102/)"
+  check "set: nothing given" "nothing to change" "$(box set $n)"; check "set: unknown port" "does not publish" "$(box set $n --unpublish 1)"
+  check "set: own files are off limits" refusing "$(box set $n -v "$HOME/.local/share/boxvm/images:/i")"
+}
+t_watch() {
+  n=$ID-watch; box create $n --no-config -i $IMG -m 256M >/dev/null
+  box exec $n -- sh -c 'for i in 1 2 3; do wget -T2 -qO- http://one.example; done; wget -T2 -qO- http://10.0.0.1' >/dev/null
+  check "watch: a few refusals are normal" "[]" "$(box watch $n --json)"
+  timeout 20 "$B" watch $n -f > "$T/watch" & w=$!; sleep .3
+  box exec $n -- sh -c 'for i in 1 2 3 4; do wget -T2 -qO- http://10.9.8.$i; done' >/dev/null; sleep 1; kill $w; check "watch: follow" "10.9.8.2" "$(cat "$T/watch")"
+  check "watch: private network" "serious  tried to reach several addresses" "$(box watch $n)"
+  box exec $n -- sh -c 'for i in $(seq 30); do wget -T2 -qO- http://h$i.example; done' >/dev/null
+  check "watch: many refusals" "20 connections refused" "$(box watch)"; check "watch: each once" 2 "$(box watch $n | wc -l)"
+  box watch $n --clear; check "watch: cleared" "[]" "$(box watch $n --json)"
+  box create $n-b --no-config -i $IMG -m 256M >/dev/null; box watch $n-b --stop on; check "watch: stays on" '"stop_on_alert": true' "$(box inspect $n-b)"
+  check "watch: stops it, and says why" "was stopped after a warning: tried" "$(box exec $n-b -- sh -c 'for i in 1 2 3 4; do wget -T2 -qO- http://10.9.8.$i; done; sleep 20')"
+  sleep 1; check "watch: it has stopped" stopped "$(box ls | awk -v n=$n-b '$1 == n {print $2}')"; check "watch: warnings stay" "tried" "$(box watch $n-b)"
+}
+t_jobs() {
+  n=$ID-jobs; box create $n --no-config -i $IMG -m 256M --idle-timeout 4s >/dev/null
+  check "job: its number" 1 "$(box exec -d $n -- sh -c 'echo out; echo err >&2; sleep 9; echo end; exit 3')"
+  check "job: another" 2 "$(box exec --detach $n -- sleep 1000)"; check "job: that does not exist" 3 "$(box exec -d $n -- nope)"
+  check "job: list" running "$(box jobs $n)"; box jobs $n stop 2; check "job: stopped" "2 stopped" "$(box jobs $n)"
+  check "job: its processes are gone" 0 "$(box exec $n -- sh -c 'pgrep -f "sleep 100[0]" | wc -l')"
+  check "job: could not start" "cannot run" "$(box jobs $n logs 3)"
+  check "job: output, until the end" "out err end" "$(box jobs $n logs 1 -f | xargs)"; check "job: exit code; it kept the sandbox awake" "1 exited 3" "$(box jobs $n)"
+  box idle $n never; box exec -d $n -- sleep 1000 >/dev/null; box stop $n; check "job: ends with the sandbox" "4 stopped" "$(box jobs $n)"
+  box start $n; check "job: also after the next start" "4 stopped" "$(box jobs $n)"; check "job: unknown" "no job 9" "$(box jobs $n logs 9)"
+}
 t_all() { # in a place of its own: this must never see your sandboxes
   export BOXVM_KERNEL_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/boxvm/kernel; mkdir -p "$T/all/bin" "$T/all/run"
   printf '#!/bin/sh\nunset XDG_DATA_HOME\nexport XDG_RUNTIME_DIR=%s\nexec %s "$@"\n' "$XDG_RUNTIME_DIR" "$(command -v podman)" > "$T/all/bin/podman"; chmod +x "$T/all/bin/podman"
@@ -300,7 +390,7 @@ t_clone() {
   check "clone: not for the current directory" "boxvm create NAME --clone" "$(cd "$T" && mkdir -p cl && cd cl && box claude --name $n-c --clone $r)"
 }
 
-all=(basic files net life mcp web code profile claude idle clone export all mcps); [ $# -gt 0 ] && all=("$@")
+all=(basic files net life mcp web split code profile claude idle clone export all mcps copy set jobs watch); [ $# -gt 0 ] && all=("$@")
 for t in "${all[@]}"; do t_$t > "$T/$t.out" 2>&1 & pids+=($!); done
 wait "${pids[@]}"
 for t in "${all[@]}"; do echo "== $t"; cat "$T/$t.out"; grep -q "^ok" "$T/$t.out" || { echo "FAIL  $t reported nothing"; silent=1; }; done

@@ -29,7 +29,7 @@ follow the links before you decide.
 | Rules by host name | Yes | Yes | Yes | Yes | Yes | Yes |
 | Your files by default | None | Current directory, writable | None | None, it is remote | None, it is remote | All readable, none writable |
 | Keeps API keys out of the sandbox | No | Yes | Yes | Yes | Yes | Yes, with its experimental TLS termination |
-| Fork a running sandbox | No | Not documented | Yes | Yes | Yes, from a snapshot | Does not apply |
+| Fork a running sandbox | No, only a stopped one | Not documented | Yes | Yes | Yes, from a snapshot | Does not apply |
 | Account needed | No | Yes | No, for local use | Yes, for the cloud | Yes, an Azure subscription | No |
 | License | MIT or Apache 2.0 | Proprietary | Apache 2.0 | Apache 2.0 | Proprietary service | Apache 2.0 |
 
@@ -89,7 +89,7 @@ commands and host name rules there and on Kubernetes.
 - It comes without support or a promise of updates.
 - It runs only on x86-64 Linux with KVM. [WSL 2](install.md#windows-wsl-2) is untested.
 - Only TCP works, not UDP, QUIC or `ping`.
-- It has no snapshots, and starts in about a second. microsandbox
+- Its snapshots and copies are of the disk, not of a running sandbox, and it starts in about a second. microsandbox
   advertises less than 100 ms, and E2B resumes from a snapshot instead of booting.
 - Secrets you pass with `-e` can be read by everything in the sandbox.
 - On Kubernetes its pods are privileged. Kata and gVisor do not need that for your pods.

@@ -114,4 +114,3 @@ flowchart LR
 - Only servers with the "streamable HTTP" transport, and only their tools; no resources or prompts.
 - Login only with a token. Servers that need a browser login (OAuth) do not work yet.
 - Only for sandboxes on this machine, not with `--host` or `--k8s`.
-- Not in the web UI or terminal UI yet, except through a profile.

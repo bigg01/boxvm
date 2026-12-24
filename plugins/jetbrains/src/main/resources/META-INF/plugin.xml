@@ -1,0 +1,27 @@
+<idea-plugin>
+  <id>io.github.bigg01.boxvm</id>
+  <name>boxvm Sandboxes</name>
+  <vendor url="https://github.com/bigg01/boxvm">boxvm</vendor>
+  <description><![CDATA[
+    <p>Start disposable Linux microVMs for your projects and work in their terminal, while you edit
+    the files on your machine. Needs <a href="https://github.com/bigg01/boxvm">boxvm</a> on Linux with KVM.</p>
+  ]]></description>
+
+  <depends>com.intellij.modules.platform</depends>
+  <depends>org.jetbrains.plugins.terminal</depends>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <toolWindow id="boxvm" anchor="right" secondary="true" icon="/icons/boxvm.svg"
+                factoryClass="io.github.bigg01.boxvm.SandboxToolWindow"/>
+    <applicationConfigurable parentId="tools" id="io.github.bigg01.boxvm" displayName="boxvm"
+                             instance="io.github.bigg01.boxvm.BoxvmConfigurable"/>
+    <notificationGroup id="boxvm" displayType="BALLOON"/>
+  </extensions>
+
+  <actions>
+    <action id="boxvm.StartProject" class="io.github.bigg01.boxvm.StartProjectAction" icon="/icons/boxvm.svg"
+            text="Start boxvm Sandbox for Project" description="Create or start the sandbox of this project and open its terminal">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+  </actions>
+</idea-plugin>

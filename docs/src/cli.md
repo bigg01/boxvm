@@ -12,8 +12,10 @@ you which one you have. The same commands work as `kubectl boxvm` on a
 |---|---|
 | `run [OPTIONS] [-- COMMAND]` | Create a sandbox, run a command or a shell in it, then delete it. `--name NAME` keeps it |
 | `create [OPTIONS] NAME` | Define a sandbox without starting it; with `--clone`, it starts |
-| `exec NAME -- COMMAND` | Run a command; starts the sandbox if needed. Options: `-u USER`, `-w DIRECTORY`, `-e NAME=VALUE` |
-| `shell NAME` | Open a shell; starts the sandbox if needed |
+| `exec NAME -- COMMAND` | Run a command; starts the sandbox if needed. Options: `-u USER`, `-w DIRECTORY`, `-e NAME=VALUE`, `-d` for the [background](manage.md#background-jobs) |
+| `jobs NAME` | List background jobs. `jobs NAME logs JOB [-f]` prints the output, `jobs NAME stop JOB` ends one |
+| `tmux [NAME...]` | Shells of several sandboxes [side by side](manage.md#several-at-once) in tmux |
+| `shell NAME` | Open a shell; starts the sandbox if needed. `--tmux` opens a tmux session that goes on when you leave, or comes back to it |
 | `claude [OPTIONS] [-- ARGUMENTS]` | Run [Claude Code](profiles.md#claude-code) on the current directory |
 | `code [NAME]` | Open in an [editor](editors.md). `--editor none` only prints the SSH address |
 
@@ -27,9 +29,14 @@ you which one you have. The same commands work as `kubectl boxvm` on a
 | `cp SOURCE TARGET` | Copy into the directory `TARGET`. One side is `NAME:/path` |
 | `inspect NAME` | Print the full definition as JSON |
 | `export [--with-env] NAME` | Print the settings as a [`boxvm.toml`](tasks.md#create-the-same-sandbox-again) |
-| `resize NAME [--cpus N] [--memory SIZE] [--restart]` | [Change CPUs and memory](manage.md#change-a-sandbox) for the next start |
+| `resize NAME [--cpus N] [--memory SIZE] [--disk SIZE] [--restart]` | [Change the size](manage.md#change-a-sandbox) for the next start. A disk can only grow |
+| `set NAME [OPTIONS]` | [Change ports, shared directories and variables](manage.md#change-a-sandbox): `-p`, `--unpublish`, `-v`, `--unmount`, `--hide`, `--protect`, `-e`, `--unset-env`, `--restart` |
+| `rename NAME NEW` | Give a stopped sandbox another name |
+| `fork NAME NEW [--snapshot SNAPSHOT] [--restart]` | [Copy](manage.md#snapshots-and-copies) a sandbox with its disk and settings |
+| `snapshot NAME` | List snapshots of the disk. `snapshot NAME create`, `restore` or `rm`, and a name |
 | `idle NAME [TIME]` | Show or set the [idle timeout](config.md#stop-when-idle) |
 | `stats [NAME...] [--json]` | [CPU, memory, disk and network](manage.md#what-they-use) that running sandboxes use |
+| `watch [NAME] [-f] [--json]` | [Warnings](manage.md#watch-for-unusual-behavior) about unusual behavior. `--stop on` stops the sandbox on a serious one, `--clear` forgets them |
 | `console NAME` | Print the kernel messages of the VM |
 
 **Network rules**
@@ -48,7 +55,7 @@ you which one you have. The same commands work as `kubectl boxvm` on a
 
 | Command | What it does |
 |---|---|
-| `mcps` | List your [MCP plugins](mcp-plugins.md) |
+| `mcps [--json]` | List your [MCP plugins](mcp-plugins.md) |
 | `mcps --tools PLUGIN` | Ask its server which tools it has |
 | `mcps NAME` | Plugins that a sandbox may use |
 | `mcps NAME allow PLUGIN...`, `mcps NAME remove PLUGIN...` | Change that, at once |

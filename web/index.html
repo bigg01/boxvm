@@ -14,6 +14,8 @@
   <div id="place-row" class="row" hidden><select id="place" aria-label="Where sandboxes run"></select><button id="manage">Machines</button></div>
   <button id="new" class="primary">New sandbox</button>
   <button id="overview">Overview</button>
+  <button id="splits">Split view</button>
+  <button id="watch">Watch <b id="watch-count" class="count" hidden></b></button>
   <nav id="list" aria-label="Sandboxes"></nav>
   <footer><a id="version" href="https://github.com/bigg01/boxvm/releases" target="_blank" rel="noopener">boxvm</a><br>Created by <a id="author" href="https://github.com/bigg01" target="_blank" rel="noopener"></a></footer>
 </aside>
@@ -26,7 +28,7 @@
   </section>
 
   <section id="all" hidden>
-    <div class="row head"><h2>Overview</h2><button id="stop-all">Stop all</button><button id="delete-all" class="danger">Delete all</button></div>
+    <div class="row head"><h2>Overview</h2><button id="prune" title="Deletes the image disks that no sandbox uses">Free disk space</button><button id="stop-all">Stop all</button><button id="delete-all" class="danger">Delete all</button></div>
     <p id="totals"></p>
     <div class="scroll"><table>
       <thead><tr><th>Sandbox</th><th>Status</th><th class="n">CPU</th><th class="n">Memory</th><th class="n">Disk</th><th class="n">Received</th><th class="n">Sent</th><th class="n">Uptime</th></tr></thead>
@@ -35,12 +37,31 @@
     <p class="none">Measured on the machine that runs the sandboxes. Disk is what a sandbox changed since its image; received and sent count since its last start.</p>
   </section>
 
+  <section id="watching" hidden>
+    <div class="row head"><h2>Watch</h2><button id="watch-clear">Clear all</button></div>
+    <p id="watch-note"></p>
+    <ul id="watch-rows" class="items"></ul>
+    <div class="scroll"><table>
+      <thead><tr><th>Sandbox</th><th>Status</th><th>Warnings</th><th>Stop on a serious warning</th></tr></thead>
+      <tbody id="watch-boxes"></tbody>
+    </table></div>
+    <p class="none">Serious: many refused connections, attempts on your private network, a connection disguised as another, many refused plugin tools. Notes: more than 200 MiB sent, or 90% CPU, within ten minutes. All of it is measured outside of the sandbox. No warning does not prove that a sandbox is harmless.</p>
+  </section>
+
+  <section id="split" hidden>
+    <div class="row head"><h2>Split view</h2><div id="split-names" role="group" aria-label="Sandboxes to show"></div></div>
+    <p id="split-note" class="none"></p>
+    <div id="split-panes"></div>
+  </section>
+
   <section id="detail" hidden>
     <header>
       <div><h2 id="name"></h2><p id="facts"></p></div>
       <div class="actions">
         <button id="connect">Connect</button>
         <button id="toggle"></button>
+        <button id="rename">Rename</button>
+        <button id="fork">Duplicate</button>
         <button id="delete" class="danger">Delete</button>
       </div>
     </header>
@@ -49,12 +70,14 @@
         <div id="views" hidden>
           <button data-view="screen">Browser</button><button data-view="term">Terminal</button>
           <span></span>
+          <button id="tmux" title="Keeps the terminal session when you close this page, and comes back to it. From elsewhere: boxvm shell NAME --tmux">tmux</button>
           <button id="screen-paste" title="Types the text of your clipboard into the sandbox">Paste</button><button id="screen-copy" title="Puts what was last copied in the sandbox on your clipboard" disabled>Copy</button>
         </div>
         <div id="stage"><p id="term-note"></p><div id="term"></div><div id="screen" hidden></div></div>
       </div>
       <div id="network" class="pane">
         <div id="usage" hidden><h3>Usage in the last 10 minutes</h3></div>
+        <div id="alerts" hidden><div class="row head"><h3>Warnings</h3><button id="alerts-clear">Clear</button></div><ul id="alert-rows" class="items"></ul></div>
         <h3>Network</h3>
         <label class="row">When no rule matches
           <select id="default"><option value="deny">Deny</option><option value="allow">Allow public hosts</option></select>
@@ -72,12 +95,41 @@
         <form id="size">
           <label class="row">CPUs<input name="cpus" type="number" min="1" required></label>
           <label class="row">Memory<input name="memory" required pattern="\s*[0-9]+\s*[mMgG]([iI]?[bB])?\s*" title="Such as 512M or 4G" autocomplete="off" spellcheck="false"></label>
+          <label class="row" id="size-disk">Disk<input name="disk" required pattern="\s*[0-9]+\s*[mMgG]([iI]?[bB])?\s*" title="Such as 40G. It can only grow" autocomplete="off" spellcheck="false"></label>
           <div class="row"><button id="size-save" disabled>Save size</button><button type="button" id="size-restart" hidden>Restart now</button></div>
           <small id="size-note" role="status"></small>
         </form>
         <label class="row">Stop when idle for
           <select id="idle"></select>
         </label>
+        <details data-more="jobs"><summary>Background jobs</summary>
+          <ul id="jobs" class="items"></ul>
+          <form id="add-job" class="row"><input name="command" placeholder="npm run build" aria-label="Command" required autocomplete="off" spellcheck="false"><button>Start</button></form>
+          <small>A job runs until it ends or you stop it, and keeps the sandbox awake.</small>
+        </details>
+        <details data-more="files"><summary>Files</summary>
+          <form id="get-file" class="row"><input name="path" placeholder="/work/project" aria-label="Path in the sandbox" required pattern="/.*" title="A path that starts with /" autocomplete="off" spellcheck="false"><button>Download</button></form>
+          <form id="put-file"><label class="row">Into<input name="path" value="/root" required pattern="/.*" title="A directory that starts with /" autocomplete="off" spellcheck="false"></label><div class="row"><input name="file" type="file" multiple required aria-label="Files to upload"><button>Upload</button></div></form>
+          <small>A download is a tar archive. An uploaded file can have up to 64 MiB.</small>
+        </details>
+        <details data-more="snapshots" class="keeps"><summary>Snapshots</summary>
+          <ul id="snapshots" class="items"></ul>
+          <form id="add-snapshot" class="row"><input name="name" placeholder="before-upgrade" aria-label="Name of the snapshot" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,39}" title="Letters, digits, - and _" autocomplete="off"><button>Save disk</button></form>
+          <small>Saves the disk. Restoring replaces the disk, and leaves the settings as they are.</small>
+        </details>
+        <details data-more="settings"><summary>Ports, variables and directories</summary>
+          <ul id="given" class="items"></ul>
+          <form id="add-setting" class="row">
+            <select name="kind" aria-label="What to add"><option value="ports">Port</option><option value="env">Variable</option><option value="mounts" class="here">Directory</option></select>
+            <input name="value" aria-label="Value" required autocomplete="off" spellcheck="false"><button>Add</button>
+          </form>
+          <small>Variables apply to new commands. Ports and directories change when the sandbox starts again.</small>
+        </details>
+        <details data-more="plugins" class="here"><summary>MCP plugins</summary>
+          <div id="plugins"></div>
+          <small>Tools of other services that this sandbox may use with your login. The login stays outside of it.</small>
+        </details>
+        <details data-more="console"><summary>Kernel messages</summary><pre id="console"></pre></details>
       </div>
     </div>
   </section>
@@ -138,6 +190,12 @@
     <label id="all-word"><span>Type <b>delete</b> to confirm</span><input name="word" autocomplete="off" spellcheck="false"></label>
     <div class="actions"><button type="button" id="all-cancel">Cancel</button><button id="all-go"></button></div>
   </form>
+</dialog>
+
+<dialog id="job-log">
+  <h2 id="job-title"></h2>
+  <pre id="job-text"></pre>
+  <div class="actions"><button id="job-close">Close</button></div>
 </dialog>
 
 <dialog id="login">

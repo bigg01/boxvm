@@ -24,6 +24,32 @@ extensions, allow `@vscode` or, for VSCodium, `@open-vsx`. Choose an editor with
 > A remote editor session trusts the machine it connects to. For code you
 > distrust, edit on your machine and use `boxvm shell` instead.
 
+## Start sandboxes from the editor
+
+There is a plugin for VS Code and VSCodium, and one for IntelliJ IDEA and OpenIDE 2024.3 or
+newer. Both list your sandboxes in a side bar, where you start, stop and delete them and open
+a terminal. They run the `boxvm` program on your machine, so [install](install.md) that first.
+
+Download the files from the [latest release](https://github.com/bigg01/boxvm/releases/latest),
+or build them with `make editors`:
+
+| Editor | Install |
+|---|---|
+| VS Code | `code --install-extension boxvm-vscode.vsix` |
+| VSCodium | `codium --install-extension boxvm-vscode.vsix` |
+| IntelliJ IDEA, OpenIDE | *Settings > Plugins > ⚙ > Install Plugin from Disk*, then choose `boxvm-jetbrains.zip` |
+
+| Command | What it does |
+|---|---|
+| **Start Sandbox for Folder** (VS Code), **Tools > Start boxvm Sandbox for Project** (JetBrains) | You edit on your machine, and a terminal in the sandbox opens. The first time, it asks for a [profile](profiles.md) and a name |
+| **Open Folder in Sandbox** (only VS Code and VSCodium) | The same as `boxvm code`: a new window that works in the sandbox. It needs the SSH extension above, but does not install the extensions named in `devcontainer.json` |
+
+If the editor has not marked the project as trusted, a new sandbox ignores its `boxvm.toml` and
+`devcontainer.json`. If boxvm is neither in `PATH` nor in `~/.local/bin`, set its path in the
+settings, under `boxvm.path` or *Tools > boxvm*. Projects cannot change that setting. The
+plugins show the sandboxes of this machine, not those on [remote machines](remote.md) or
+Kubernetes.
+
 ## Settings
 
 A new sandbox takes its settings from the options you pass and from the first of

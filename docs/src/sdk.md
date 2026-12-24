@@ -8,7 +8,7 @@ in the same version as `boxvm`.
 ## Python
 
 ```console
-$ pip install https://github.com/bigg01/boxvm/releases/download/v0.7.0/boxvm-0.7.0-py3-none-any.whl
+$ pip install https://github.com/bigg01/boxvm/releases/download/v0.8.0/boxvm-0.8.0-py3-none-any.whl
 ```
 
 ```python
@@ -28,7 +28,7 @@ One `Boxvm` object can be used from many threads.
 ## TypeScript
 
 ```console
-$ npm install https://github.com/bigg01/boxvm/releases/download/v0.7.0/boxvm-0.7.0.tgz
+$ npm install https://github.com/bigg01/boxvm/releases/download/v0.8.0/boxvm-0.8.0.tgz
 ```
 
 ```ts
@@ -54,10 +54,23 @@ It needs Node.js 20 or later. `await using` works too.
 | `boxvm.create(image, allow=…)` | `create({ image, allow })` | Takes the options of `boxvm create` |
 | `boxvm.get(name)`, `list()` | same | Use sandboxes that already exist |
 | `sandbox.run(command)` | same | A string runs in `sh`; a list runs as is |
+| `run(command, on_output=f)` | `run(command, { onOutput: f })` | Calls `f("stdout", text)` or `f("stderr", text)` while it runs |
+| `start_job(command)`, `jobs()`, `job(id)` | `startJob`, same | [In the background](manage.md#background-jobs). A job has `info`, `logs`, `wait` and `stop` |
+| `upload(local, directory)`, `download(path, local)` | same | Files and directories of any size; need `tar` |
 | `write_file`, `read_file` | `writeFile`, `readFile` | Text or binary, up to 64 MiB |
 | `allow`, `deny`, `remove_rules` | `allow`, `deny`, `removeRules` | Applies at once |
+| `set_network_default("allow")` | `setNetworkDefault('allow')` | When no rule matches |
+| `allow_plugins`, `remove_plugins` | `allowPlugins`, `removePlugins` | Your [MCP plugins](mcp-plugins.md); `boxvm.plugins()` lists them |
 | `network_log()` | `networkLog()` | Every connection attempt |
 | `export()` | same | The settings, for `create(config=…)`: [the same sandbox again](tasks.md#create-the-same-sandbox-again) |
+| `resize(cpus=…, memory=…, disk=…)` | `resize({ cpus, memory, disk })` | For the next start, or at once with `restart` |
+| `update(ports=…, mounts=…, env=…)` | `update({ ports, mounts, env })` | [Ports, directories and variables](manage.md#change-a-sandbox) |
+| `set_idle_timeout("2h")` | `setIdleTimeout('2h')` | Applies at once |
+| `snapshot(name)`, `restore(name)`, `snapshots()`, `delete_snapshot(name)` | same, `deleteSnapshot` | [The disk](manage.md#snapshots-and-copies), while it is stopped or with `restart` |
+| `fork(name)`, `rename(name)` | `fork({ name })`, same | `fork` returns the copy |
+| `stats()`, `console()` | same | Use of CPU, memory, disk and network; kernel messages |
+| `alerts()`, `clear_alerts()`, `stop_on_alert()` | `alerts`, `clearAlerts`, `stopOnAlert` | [Warnings](manage.md#watch-for-unusual-behavior) about unusual behavior; `boxvm.alerts()` has those of all |
+| `boxvm.prune()` | same | Deletes image disks that no sandbox uses |
 | `start`, `stop`, `delete` | same | |
 
 A command that fails is a result with a `code`, not an exception, unless you set

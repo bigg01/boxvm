@@ -351,18 +351,19 @@ fn in_guest(be: &Backend, name: &str, script: &str, args: &[&str]) -> Result<Com
 
 const PROBE: &str = r#"
 PATH=$PATH:/usr/sbin:/sbin
-command -v sshd >/dev/null && echo sshd || echo none
+command -v "$1" >/dev/null && echo yes || echo no
 . /etc/os-release 2>/dev/null; echo "$ID""#;
 
+/// Arguments: the packages for apt, apk and dnf.
 const INSTALL: &str = r#"
 exec >&2
 if command -v apt-get >/dev/null; then
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update -qq && apt-get install -qqy --no-install-recommends openssh-server ca-certificates curl git >/tmp/boxvm-install.log 2>&1 || { tail -5 /tmp/boxvm-install.log; exit 1; }
+  apt-get update -qq && apt-get install -qqy --no-install-recommends $1 >/tmp/boxvm-install.log 2>&1 || { tail -5 /tmp/boxvm-install.log; exit 1; }
 elif command -v apk >/dev/null; then
-  apk add -q openssh-server bash ca-certificates curl git libstdc++ tar
+  apk add -q $2
 elif command -v dnf >/dev/null; then
-  dnf install -qy openssh-server git tar
+  dnf install -qy $3
 else
   echo "no known package manager"; exit 1
 fi"#;
@@ -393,15 +394,18 @@ sed -i "s/^$name:!!*/$name:*/" /etc/shadow 2>/dev/null || true
 mkdir -p /etc/profile.d; printf "export PATH='%s'\n" "$PATH0" > /etc/profile.d/boxvm.sh
 printf '%s\n%s\n' "$name" "$home""#;
 
-/// Make sure the sandbox has an SSH server that accepts our key.
-fn prepare(be: &Backend, sb: &Sandbox) -> Result<(String, String)> {
-    let out = |script: &str, args: &[&str]| -> Result<Vec<String>> {
-        let o = in_guest(be, &sb.name, script, args)?.stdin(Stdio::null()).stderr(Stdio::inherit()).output()?;
-        ensure!(o.status.success(), "setting up SSH in {} failed", sb.name);
-        Ok(String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect())
-    };
-    let probe = out(PROBE, &[])?;
-    if probe.first().map(String::as_str) != Some("sshd") {
+/// Run a script as root and return the lines it prints.
+fn lines(be: &Backend, name: &str, script: &str, args: &[&str]) -> Result<Vec<String>> {
+    let o = in_guest(be, name, script, args)?.stdin(Stdio::null()).stderr(Stdio::inherit()).output()?;
+    ensure!(o.status.success(), "a setup step in {name} failed");
+    Ok(String::from_utf8_lossy(&o.stdout).lines().map(String::from).collect())
+}
+
+/// Install a program unless it is there, allowing the package mirror meanwhile.
+/// `packages` are those for apt, apk and dnf.
+fn need(be: &Backend, sb: &Sandbox, program: &str, what: &str, packages: [&str; 3]) -> Result<()> {
+    let probe = lines(be, &sb.name, PROBE, &[program])?;
+    if probe.first().map(String::as_str) != Some("yes") {
         let os = probe.get(1).map_or("", String::as_str);
         let rule = match os {
             "debian" => Some("@debian"),
@@ -409,23 +413,41 @@ fn prepare(be: &Backend, sb: &Sandbox) -> Result<(String, String)> {
             "alpine" => Some("@alpine"),
             _ => None,
         }.filter(|r| sb.network.default == Action::Deny && !sb.network.allow.iter().any(|a| a == r));
-        note(format!("installing an SSH server in {}{}", sb.name, rule.map(|r| format!("; allowing {r} until that is done")).unwrap_or_default()));
+        note(format!("installing {what} in {}{}", sb.name, rule.map(|r| format!("; allowing {r} until that is done")).unwrap_or_default()));
         defer_signals(|| {
             let rules = |r: &str| vec![r.to_string()];
             if let Some(r) = rule {
                 net(be, &sb.name, Some(NetCmd::Allow { rules: rules(r) }))?;
             }
-            let done = out(INSTALL, &[]);
+            let done = lines(be, &sb.name, INSTALL, &packages);
             if let Some(r) = rule {
                 net(be, &sb.name, Some(NetCmd::Remove { rules: rules(r) }))?;
             }
-            done.context("could not install openssh-server; allow the package mirror with `boxvm net`, or use an image that has it")
+            done.with_context(|| format!("could not install {what}; allow the package mirror with `boxvm net`, or use an image that has it"))
         })?;
     }
+    Ok(())
+}
+
+/// The command that opens the tmux session of a sandbox, or comes back to it.
+pub fn tmux(be: &Backend, name: &str) -> Result<Vec<String>> {
+    need(be, &be.load(name)?, "tmux", "tmux", ["tmux", "tmux", "tmux"])?;
+    // The same shell as without tmux. Someone's own settings win.
+    let script = r#"
+        for s in /bin/bash "$SHELL" /bin/sh; do [ -x "$s" ] && break; done; export SHELL="$s"
+        [ -e "$HOME/.tmux.conf" ] || [ -e "$HOME/.config/tmux/tmux.conf" ] ||
+          set -- start-server ';' set -g mouse on ';'
+        exec tmux -u "$@" new-session -A -s boxvm"#;
+    Ok(["sh", "-c", script, "sh"].map(String::from).to_vec())
+}
+
+/// Make sure the sandbox has an SSH server that accepts our key.
+fn prepare(be: &Backend, sb: &Sandbox) -> Result<(String, String)> {
+    need(be, sb, "sshd", "an SSH server", ["openssh-server ca-certificates curl git", "openssh-server bash ca-certificates curl git libstdc++ tar", "openssh-server git tar"])?;
     let user = sb.user.as_deref().and_then(|u| u.split(':').next()).filter(|u| !u.is_empty()).unwrap_or("0");
     let key = fs::read_to_string(key_file("id_ed25519")?.with_extension("pub"))?;
     let host_key = fs::read_to_string(key_file("host_ed25519")?)?;
-    let r = out(CONFIGURE, &[user, key.trim(), host_key.trim()])?;
+    let r = lines(be, &sb.name, CONFIGURE, &[user, key.trim(), host_key.trim()])?;
     let [user, home] = <[String; 2]>::try_from(r).ok().context("unexpected reply from the sandbox")?;
     // This ends up in command lines here, and the guest is not trusted.
     ensure!(!user.starts_with('-') && user.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)), "unusable user name {user:?}");
@@ -525,13 +547,14 @@ fn include(config: &Path, line: &str) -> Result<()> {
     Ok(())
 }
 
+/// What boxvm reads. Editors started from the desktop, or a tmux server, may not have these.
+pub const ENVIRONMENT: [&str; 4] = ["XDG_RUNTIME_DIR", "XDG_DATA_HOME", "KUBECONFIG", "BOXVM_KERNEL_DIR"];
+
 /// Let ssh find sandboxes as NAME.SUFFIX, and return that name for this one.
 fn ssh_config(be: &Backend, name: &str, user: &str) -> Result<String> {
     let exe = std::env::current_exe()?.to_str().context("path is not UTF-8")?.to_string();
-    // Editors started from the desktop may not have these.
-    let vars = ["XDG_RUNTIME_DIR", "XDG_DATA_HOME", "KUBECONFIG", "BOXVM_KERNEL_DIR"];
     let mut cmd: Vec<String> = vec!["env".into()];
-    cmd.extend(vars.iter().filter_map(|k| std::env::var(k).ok().map(|v| format!("{k}={v}"))));
+    cmd.extend(ENVIRONMENT.iter().filter_map(|k| std::env::var(k).ok().map(|v| format!("{k}={v}"))));
     cmd.push(format!("BOXVM_K8S={}", be.0.as_ref().is_some_and(|p| p.is_k8s())));
     cmd.push("BOXVM_HOST=".into());
     cmd.push(exe);

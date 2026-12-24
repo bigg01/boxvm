@@ -95,7 +95,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends \
-            qemu-system-x86 qemu-utils virtiofsd bubblewrap podman uidmap e2fsprogs
+            qemu-system-x86 qemu-utils virtiofsd bubblewrap podman uidmap e2fsprogs tmux
       - name: Give the runner user KVM, vsock and user namespaces
         run: |
           sudo modprobe vhost_vsock || {
@@ -113,6 +113,29 @@ jobs:
       - run: tests/e2e.sh
       - run: tests/remote.sh providers
       - run: make -j2 --output-sync=target test-sdk-python test-sdk-typescript
+
+  editors: # the plugins for VS Code and JetBrains
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env: { JAVA_HOME: /usr/lib/jvm/temurin-21-jdk-amd64 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: boxvm-linux-x86_64
+          path: target/x86_64-unknown-linux-musl/release
+      - run: chmod +x "$BIN"
+      - run: dirname "$RUNNER_TOOL_CACHE"/node/24.*/x64/bin/node >> "$GITHUB_PATH" # vsce needs 22 or newer
+      - run: make test-editors
+      - run: make editors
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: editors
+          path: dist
+          if-no-files-found: error
+          retention-days: 14
 
   image:
     if: github.ref_type != 'tag' # the release builds and pushes it

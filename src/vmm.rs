@@ -91,6 +91,25 @@ pub fn virtiofsd(m: &Mount, sock: &str, sockets: &Path, empty: &Path, uid: u32) 
     Ok(b.0)
 }
 
+/// Give the disk the size in the definition if that has grown; the guest expands
+/// its file system when it boots. Reads the size itself, and runs `qemu-img` in a
+/// jail, because the guest had a hand in this file.
+pub fn grow_disk(base: &Path, disk: &Path, mib: u64) -> Result<()> {
+    let mut head = [0; 32];
+    std::io::Read::read_exact(&mut std::fs::File::open(disk)?, &mut head).context("reading the disk")?;
+    if !head.starts_with(b"QFI\xfb") {
+        bail!("{} is not a qcow2 disk", disk.display());
+    }
+    if u64::from_be_bytes(head[24..].try_into().unwrap()) >= mib << 20 {
+        return Ok(());
+    }
+    let mut b = Bwrap::new();
+    b.bind("--ro-bind", base, base).bind("--bind", disk, disk);
+    b.args(["qemu-img", "resize", "-q", "-f", "qcow2"]).args([disk]).args([format!("{mib}M")]);
+    crate::setup::run(&mut b.0).context("growing the disk")?;
+    Ok(())
+}
+
 pub struct VmFiles<'a> {
     pub boot: &'a Boot,
     pub base: &'a Path,

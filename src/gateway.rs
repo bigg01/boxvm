@@ -386,11 +386,19 @@ fn plain(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).collect()
 }
 
-pub fn list() -> Result<()> {
+pub fn list(as_json: bool) -> Result<()> {
     let d = dir()?;
     let mut names: Vec<String> = fs::read_dir(&d).into_iter().flatten().flatten()
         .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".toml")?.to_string())).collect();
     names.sort();
+    if as_json {
+        let all: Vec<_> = names.iter().map(|n| match Plugin::load(n) {
+            Ok(p) => json!({"name": n, "url": p.url, "tools": p.tools}),
+            Err(e) => json!({"name": n, "error": format!("{e:#}")}),
+        }).collect();
+        println!("{}", json!(all));
+        return Ok(());
+    }
     if names.is_empty() {
         eprintln!("No MCP plugins yet. Describe one in {}/NAME.toml", d.display());
     }
